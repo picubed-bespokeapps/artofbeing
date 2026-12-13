@@ -43,6 +43,17 @@ jobs:
           origin = f"https://{url.netloc}"
           connection = http.client.HTTPSConnection(url.hostname, url.port, timeout=15)
           try:
+              connection.request("GET", "/")
+              initial = connection.getresponse()
+              initial.read()
+              if initial.status != 200:
+                  sys.exit(f"cPanel login page returned HTTP {initial.status}.")
+              prelogin = SimpleCookie()
+              for name, value in initial.getheaders():
+                  if name.lower() == "set-cookie":
+                      prelogin.load(value)
+              if "cprelogin" not in prelogin:
+                  sys.exit("cPanel login page did not issue its initial login cookie.")
               connection.request("POST", "/login/?login_only=1",
                   body=urlencode({"user": username, "pass": password}).encode(),
                   headers={
@@ -50,9 +61,21 @@ jobs:
                       "Content-Type": "application/x-www-form-urlencoded",
                       "Origin": origin,
                       "Referer": f"{origin}/",
+                      "Cookie": prelogin["cprelogin"].OutputString().split(";", 1)[0],
                   })
               response = connection.getresponse()
               if response.status != 200:
+                  detail = response.read().lower()
+                  for marker, description in (
+                      (b"invalid security token", "invalid security token"),
+                      (b"access denied", "access denied"),
+                      (b"blocked by", "access block"),
+                      (b"brute force", "brute-force protection"),
+                      (b"forbidden", "forbidden"),
+                  ):
+                      if marker in detail:
+                          print(f"Sign-in response reported: {description}.")
+                          break
                   sys.exit(f"cPanel sign-in returned HTTP {response.status}.")
               cookies = SimpleCookie()
               for name, value in response.getheaders():
