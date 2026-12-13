@@ -95,7 +95,7 @@ jobs:
           print("cPanel team user sign-in: passed.")
           checks = (
               ("Domain listing", "/execute/DomainInfo/list_domains"),
-              ("File listing", "/execute/Fileman/list_files"),
+              ("File listing", "/execute/Fileman/list_files?dir=public_html"),
               ("Database listing", "/execute/Mysql/list_databases"),
           )
           passed = True
