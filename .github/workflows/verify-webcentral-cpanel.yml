@@ -1,0 +1,74 @@
+name: Verify Webcentral cPanel access
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-webcentral-cpanel.yml']
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      CPANEL_TARGET: ${{ secrets.WEBCENTRAL_CPANEL_TARGET }}
+      CPANEL_PASSWORD: ${{ secrets.WEBCENTRAL_CPANEL_PASSWORD }}
+    steps:
+      - name: Check domain, file and database listing
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64
+          import http.client
+          import json
+          import os
+          import sys
+          from urllib.parse import urlsplit
+
+          target = os.environ.get("CPANEL_TARGET", "")
+          password = os.environ.get("CPANEL_PASSWORD", "")
+          if not target or not password:
+              sys.exit("Webcentral target or password secret is missing.")
+          try:
+              server = json.loads(target)
+              url = urlsplit(server["url"])
+              username = server["username"]
+              if (url.scheme != "https" or not url.hostname or url.port != 2083
+                  or url.username or url.password or url.path not in ("", "/")
+                  or url.query or url.fragment or not isinstance(username, str)
+                  or not username or ":" in username):
+                  raise ValueError
+          except (ValueError, KeyError, TypeError, AttributeError):
+              sys.exit("Webcentral target must provide a username and an HTTPS cPanel origin on port 2083.")
+          authorization = base64.b64encode(f"{username}:{password}".encode()).decode()
+          checks = (
+              ("Domain listing", "/execute/DomainInfo/list_domains"),
+              ("File listing", "/execute/Fileman/list_files"),
+              ("Database listing", "/execute/Mysql/list_databases"),
+          )
+          passed = True
+          for label, endpoint in checks:
+              connection = http.client.HTTPSConnection(url.hostname, url.port, timeout=15)
+              try:
+                  connection.request("GET", endpoint, headers={
+                      "Authorization": f"Basic {authorization}",
+                      "Accept": "application/json",
+                  })
+                  response = connection.getresponse()
+                  if response.status == 401:
+                      sys.exit("cPanel returned HTTP 401. Authentication was rejected.")
+                  if response.status != 200:
+                      print(f"{label}: HTTP {response.status}.")
+                      passed = False
+                      continue
+                  payload = json.loads(response.read())
+                  envelope = payload.get("result", payload)
+                  success = envelope.get("status") == 1
+                  print(f"{label}: {'passed' if success else 'cPanel did not authorize or complete the listing'}.")
+                  passed &= success
+              except (OSError, http.client.HTTPException, ValueError, AttributeError):
+                  print(f"{label}: connection, TLS or response format error.")
+                  passed = False
+              finally:
+                  connection.close()
+          sys.exit(0 if passed else 1)
+          PY
