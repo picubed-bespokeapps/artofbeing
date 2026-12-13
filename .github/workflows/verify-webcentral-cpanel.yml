@@ -17,12 +17,13 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
-          import base64
           import http.client
           import json
           import os
+          import re
           import sys
-          from urllib.parse import urlsplit
+          from http.cookies import CookieError, SimpleCookie
+          from urllib.parse import urlencode, urlsplit
 
           target = os.environ.get("CPANEL_TARGET", "")
           password = os.environ.get("CPANEL_PASSWORD", "")
@@ -39,7 +40,36 @@ jobs:
                   raise ValueError
           except (ValueError, KeyError, TypeError, AttributeError):
               sys.exit("Webcentral target must provide a username and an HTTPS cPanel origin on port 2083.")
-          authorization = base64.b64encode(f"{username}:{password}".encode()).decode()
+          origin = f"https://{url.netloc}"
+          connection = http.client.HTTPSConnection(url.hostname, url.port, timeout=15)
+          try:
+              connection.request("POST", "/login/?login_only=1",
+                  body=urlencode({"user": username, "pass": password}).encode(),
+                  headers={
+                      "Accept": "application/json",
+                      "Content-Type": "application/x-www-form-urlencoded",
+                      "Origin": origin,
+                      "Referer": f"{origin}/",
+                  })
+              response = connection.getresponse()
+              if response.status != 200:
+                  sys.exit(f"cPanel sign-in returned HTTP {response.status}.")
+              cookies = SimpleCookie()
+              for name, value in response.getheaders():
+                  if name.lower() == "set-cookie":
+                      cookies.load(value)
+              session = json.loads(response.read())
+              token = session.get("security_token", "")
+              if not (isinstance(token, str) and re.fullmatch(r"/cpsess[0-9]+", token) and "cpsession" in cookies):
+                  if str(session.get("status")) == "0":
+                      sys.exit("cPanel sign-in did not accept the submitted credentials.")
+                  sys.exit("cPanel did not issue a usable sign-in session.")
+              cookie = cookies["cpsession"].OutputString().split(";", 1)[0]
+          except (OSError, http.client.HTTPException, ValueError, AttributeError, CookieError):
+              sys.exit("cPanel sign-in returned a connection, TLS or response format error.")
+          finally:
+              connection.close()
+          print("cPanel team user sign-in: passed.")
           checks = (
               ("Domain listing", "/execute/DomainInfo/list_domains"),
               ("File listing", "/execute/Fileman/list_files"),
@@ -49,13 +79,14 @@ jobs:
           for label, endpoint in checks:
               connection = http.client.HTTPSConnection(url.hostname, url.port, timeout=15)
               try:
-                  connection.request("GET", endpoint, headers={
-                      "Authorization": f"Basic {authorization}",
+                  connection.request("GET", f"{token}{endpoint}", headers={
+                      "Cookie": cookie,
+                      "Referer": f"{origin}{token}/",
                       "Accept": "application/json",
                   })
                   response = connection.getresponse()
                   if response.status == 401:
-                      sys.exit("cPanel returned HTTP 401. Authentication was rejected.")
+                      sys.exit("cPanel returned HTTP 401 for the authenticated API call.")
                   if response.status != 200:
                       print(f"{label}: HTTP {response.status}.")
                       passed = False
