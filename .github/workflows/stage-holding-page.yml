@@ -1,0 +1,134 @@
+name: Stage the Art of Being holding page
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stage-holding-page.yml', 'holding/index.html']
+permissions:
+  contents: read
+concurrency:
+  group: webcentral-holding-page
+  cancel-in-progress: false
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Map the document root, upload and verify the holding page
+        env:
+          CPANEL_TARGET: ${{ secrets.WEBCENTRAL_CPANEL_TARGET }}
+          CPANEL_PASSWORD: ${{ secrets.WEBCENTRAL_CPANEL_PASSWORD }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import ftplib
+          import io
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import socket
+          import ssl
+          import subprocess
+          import sys
+          import uuid
+          from urllib.parse import urlsplit
+          
+          def verify_page(path, expected):
+              for protocol, port in (("http", 80), ("https", 443)):
+                  result = subprocess.run(
+                      ["curl", "--fail", "--silent", "--max-time", "10",
+                       "--noproxy", "*", "--resolve", f"{domain}:{port}:{ip}",
+                       f"{protocol}://{domain}/{path}"],
+                      capture_output=True,
+                  )
+                  if result.returncode == 0 and result.stdout == expected:
+                      return True
+              return False
+          
+          def find_document_root(ftp):
+              probe_name = f"artofbeing-verification-{uuid.uuid4().hex}.txt"
+              probe = uuid.uuid4().hex.encode()
+              for candidate in ("/", "/public_html"):
+                  try:
+                      ftp.cwd(candidate)
+                  except ftplib.error_perm:
+                      continue
+                  ftp.storbinary(f"STOR {probe_name}", io.BytesIO(probe))
+                  try:
+                      if verify_page(probe_name, probe):
+                          return
+                  finally:
+                      ftp.delete(probe_name)
+              sys.exit("Could not map the FTP login folder to the domain's web root.")
+          
+          def existing_index(ftp, page):
+              names = {name.rsplit("/", 1)[-1].lower() for name in ftp.nlst()}
+              common_indexes = {"index.html", "index.htm", "index.php", "index.cgi", "index.shtml", "default.htm"}
+              if not names.intersection(common_indexes):
+                  return False
+              if verify_page("", page):
+                  return True
+              sys.exit("A web index already exists in the verified folder. Deployment stopped before replacing it.")
+          
+          stage = "read configuration"
+          try:
+              config = json.loads(os.environ["CPANEL_TARGET"])
+              origin = urlsplit(config["url"])
+              username = config["username"]
+              password = os.environ["CPANEL_PASSWORD"]
+              domain = username.rsplit("@", 1)[-1].lower()
+              if (origin.scheme != "https" or origin.port != 2083 or not origin.hostname
+                  or origin.username or origin.path not in ("", "/") or origin.query or origin.fragment
+                  or not re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", domain)
+                  or not password):
+                  sys.exit("Invalid Webcentral connection settings.")
+              ips = {row[4][0] for row in socket.getaddrinfo(origin.hostname, 21, socket.AF_INET)}
+              if len(ips) != 1:
+                  sys.exit("Expected a single IPv4 address for the Webcentral server.")
+              ip = ips.pop()
+              page = Path("holding/index.html").read_bytes()
+          
+              stage = "secure FTP login"
+              with ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=18) as ftp:
+                  ftp.connect(origin.hostname, 21)
+                  ftp.auth()
+                  ftp.login(username, password)
+                  ftp.prot_p()
+                  stage = "document root verification"
+                  find_document_root(ftp)
+                  print("Verified the FTP folder against the domain's web response on the new server.", flush=True)
+          
+                  stage = "check the existing index"
+                  if existing_index(ftp, page):
+                      print("The requested holding page is already served by Webcentral.")
+                      sys.exit(0)
+                  stage = "upload the holding page"
+                  temporary = f"artofbeing-upload-{uuid.uuid4().hex}.tmp"
+                  try:
+                      ftp.storbinary(f"STOR {temporary}", io.BytesIO(page))
+                      if existing_index(ftp, page):
+                          print("The requested holding page is already served by Webcentral.")
+                          sys.exit(0)
+                      ftp.rename(temporary, "index.html")
+                      temporary = None
+                  finally:
+                      if temporary:
+                          try:
+                              ftp.delete(temporary)
+                          except ftplib.error_perm:
+                              pass
+          
+                  stage = "verify the published page"
+                  if not verify_page("", page):
+                      sys.exit("The page was uploaded, but the domain did not serve it as its index.")
+                  print("The Webcentral web root serves the exact holding page.")
+          except ssl.SSLCertVerificationError:
+              sys.exit(f"Webcentral {stage}: TLS certificate verification failed.")
+          except (KeyError, ValueError, TypeError, *ftplib.all_errors) as error:
+              code = str(error)[:3]
+              if code.isascii() and code.isdigit():
+                  sys.exit(f"Webcentral {stage}: FTP status {code}.")
+              sys.exit(f"Webcentral {stage}: connection, protocol or configuration error.")
+          PY
