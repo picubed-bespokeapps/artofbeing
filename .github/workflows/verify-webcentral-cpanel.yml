@@ -17,6 +17,8 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
+          import ipaddress
+          import socket
           import http.client
           import json
           import os
@@ -99,8 +101,12 @@ jobs:
           finally:
               connection.close()
           print("cPanel team user sign-in: passed.")
+          domain = username.split("@", 1)[1]
+          docroot = None
           checks = (
               ("Domain listing", "/execute/DomainInfo/list_domains"),
+              ("Domain configuration", "/execute/DomainInfo/single_domain_data?" + urlencode({"domain": domain})),
+              ("FTP home mapping", "/execute/Ftp/list_ftp?include_acct_types=all"),
               ("File listing", "/execute/Fileman/list_files?dir=public_html"),
               ("Database listing", "/execute/Mysql/list_databases"),
               ("Database user listing", "/execute/Mysql/list_users"),
@@ -127,6 +133,27 @@ jobs:
                   payload = json.loads(response.read())
                   envelope = payload.get("result", payload)
                   success = envelope.get("status") == 1
+                  data = envelope.get("data")
+                  if success and label == "Domain configuration" and isinstance(data, dict):
+                      docroot = data.get("documentroot")
+                      for name in ("ip", "ipv4", "sharedip"):
+                          try:
+                              address = ipaddress.IPv4Address(data.get(name))
+                          except (ValueError, TypeError):
+                              continue
+                          answers = {row[4][0] for row in socket.getaddrinfo(url.hostname, 2083, socket.AF_INET)}
+                          print(f"Domain uses the server hostname's sole public DNS IPv4 address: {answers == {str(address)}}.")
+                          break
+                  if success and label == "FTP home mapping" and isinstance(data, list):
+                      entry = next((row for row in data if isinstance(row, dict) and username in (row.get("user"), row.get("login"))), None)
+                      ftp_home = entry.get("dir") if entry else None
+                      if isinstance(docroot, str) and isinstance(ftp_home, str):
+                          home = ftp_home.rstrip("/")
+                          root = docroot.rstrip("/")
+                          print(f"FTP login directory matches the configured domain web directory: {home == root}.")
+                          print(f"Configured domain web directory is the conventional public web folder below the FTP login: {root == home + '/public_html'}.")
+                      else:
+                          print("FTP account home mapping unavailable in cPanel listing.")
                   print(f"{label}: {'passed' if success else 'cPanel did not authorize or complete the listing'}.")
                   if not success:
                       detail = json.dumps(envelope.get("errors") or []).lower()
