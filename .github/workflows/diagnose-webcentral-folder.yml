@@ -1,0 +1,170 @@
+name: Diagnose the Webcentral folder mapping
+on:
+  push:
+    branches: [diagnostics/webcentral-folder-20261214]
+    paths: ['.github/workflows/diagnose-webcentral-folder.yml']
+permissions: {}
+concurrency:
+  group: webcentral-holding-page
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      CPANEL_TARGET: ${{ secrets.WEBCENTRAL_CPANEL_TARGET }}
+      CPANEL_PASSWORD: ${{ secrets.WEBCENTRAL_CPANEL_PASSWORD }}
+    steps:
+      - name: Compare the provisioned website and FTP folders without modifying either
+        run: |
+          python3 - <<'PY'
+          import http.client
+          import json
+          import os
+          import re
+          import sys
+          import time
+          from http.cookies import CookieError, SimpleCookie
+          from urllib.parse import urlencode, urlsplit
+
+          target = os.environ.get("CPANEL_TARGET", "")
+          password = os.environ.get("CPANEL_PASSWORD", "")
+          if not target or not password:
+              sys.exit("Webcentral target or password secret is missing.")
+          try:
+              server = json.loads(target)
+              url = urlsplit(server["url"])
+              username = server["username"]
+              if (url.scheme != "https" or not url.hostname or url.port != 2083
+                  or url.username or url.password or url.path not in ("", "/")
+                  or url.query or url.fragment or not isinstance(username, str)
+                  or not username or ":" in username):
+                  raise ValueError
+          except (ValueError, KeyError, TypeError, AttributeError):
+              sys.exit("Webcentral target must provide a username and an HTTPS cPanel origin on port 2083.")
+          origin = f"https://{url.netloc}"
+          connection = http.client.HTTPSConnection(url.hostname, url.port, timeout=15)
+          try:
+              connection.request("GET", f"/?check={time.time_ns()}", headers={
+                  "Cache-Control": "no-cache", "Accept": "text/html",
+              })
+              initial = connection.getresponse()
+              login_page = initial.read()
+              if initial.status != 200:
+                  sys.exit(f"cPanel login page returned HTTP {initial.status}.")
+              prelogin = SimpleCookie()
+              for name, value in initial.getheaders():
+                  if name.lower() == "set-cookie":
+                      prelogin.load(value)
+              if "cprelogin" not in prelogin:
+                  print(f"Login form present: {b'login_form' in login_page}.")
+                  names = ("cprelogin", "cpsession", "PPA_ID")
+                  print("Known cPanel cookie names present:", ", ".join(name for name in names if name in prelogin) or "none")
+                  sys.exit("cPanel login page did not issue its initial login cookie.")
+              connection.request("POST", "/login/?login_only=1",
+                  body=urlencode({"user": username, "pass": password}).encode(),
+                  headers={
+                      "Accept": "application/json",
+                      "Content-Type": "application/x-www-form-urlencoded",
+                      "Origin": origin,
+                      "Referer": f"{origin}/",
+                      "Cookie": prelogin["cprelogin"].OutputString().split(";", 1)[0],
+                  })
+              response = connection.getresponse()
+              if response.status != 200:
+                  detail = response.read().lower()
+                  for marker, description in (
+                      (b"invalid security token", "invalid security token"),
+                      (b"access denied", "access denied"),
+                      (b"blocked by", "access block"),
+                      (b"brute force", "brute-force protection"),
+                      (b"forbidden", "forbidden"),
+                  ):
+                      if marker in detail:
+                          print(f"Sign-in response reported: {description}.")
+                          break
+                  sys.exit(f"cPanel sign-in returned HTTP {response.status}.")
+              cookies = SimpleCookie()
+              for name, value in response.getheaders():
+                  if name.lower() == "set-cookie":
+                      cookies.load(value)
+              session = json.loads(response.read())
+              token = session.get("security_token", "")
+              if not (isinstance(token, str) and re.fullmatch(r"/cpsess[0-9]+", token) and "cpsession" in cookies):
+                  if str(session.get("status")) == "0":
+                      sys.exit("cPanel sign-in did not accept the submitted credentials.")
+                  sys.exit("cPanel did not issue a usable sign-in session.")
+              cookie = cookies["cpsession"].OutputString().split(";", 1)[0]
+          except (OSError, http.client.HTTPException, ValueError, AttributeError, CookieError):
+              sys.exit("cPanel sign-in returned a connection, TLS or response format error.")
+          finally:
+              connection.close()
+          print("cPanel team user sign-in: passed.")
+          domain = username.split("@", 1)[1]
+          docroot = None
+          import ftplib
+          import posixpath
+          import ssl
+          import subprocess
+          def get_data(path):
+              with http.client.HTTPSConnection(url.hostname, url.port, timeout=10) as conn:
+                  conn.request("GET", token + path, headers={"Cookie": cookie, "Referer": f"{origin}{token}/", "Accept": "application/json"})
+                  resp = conn.getresponse()
+                  raw = resp.read()
+                  if resp.status != 200:
+                      return None
+                  envelope = json.loads(raw)
+                  result = envelope.get("result", envelope)
+                  return result.get("data") if result.get("status") == 1 else None
+          domain_row = get_data("/execute/DomainInfo/single_domain_data?" + urlencode({"domain": domain}))
+          root = domain_row.get("documentroot") if isinstance(domain_row, dict) else None
+          print("cPanel provided an absolute web document root:", isinstance(root, str) and root.startswith("/"))
+          print("The web document root ends in public_html:", isinstance(root, str) and posixpath.basename(root.rstrip("/")) == "public_html")
+          home = None
+          for endpoint in ("/execute/Ftp/list_ftp_with_disk", "/execute/Ftp/list_ftp"):
+              data = get_data(endpoint)
+              rows = data if isinstance(data, list) else []
+              matching = []
+              for row in rows:
+                  if not isinstance(row, dict):
+                      continue
+                  names = [row.get(k) for k in ("serverlogin", "user", "login")]
+                  direct_match = any(isinstance(n, str) and n.casefold() == username.casefold() for n in names)
+                  qualified_match = row.get("domain") == domain and any(isinstance(n, str) and n.casefold() == username.split("@",1)[0].casefold() for n in names)
+                  if direct_match or qualified_match:
+                      matching.append(row)
+              print(f"{endpoint.rsplit('/',1)[-1]} contains the authenticated FTP username:", len(matching) == 1)
+              if len(matching) == 1:
+                  for key in ("dir", "homedir", "home"):
+                      val = matching[0].get(key)
+                      if isinstance(val, str) and val.startswith("/"):
+                          home = val
+                          break
+                  if home:
+                      break
+          if root and home:
+              if posixpath.normpath(root) == posixpath.normpath(home):
+                  print("The FTP login directory is the web document root.")
+              elif posixpath.commonpath([root, home]) == posixpath.normpath(home):
+                  print("The web document root is below the FTP login directory.")
+              elif posixpath.commonpath([root, home]) == posixpath.normpath(root):
+                  print("The FTP login directory is a subfolder of the web root and cannot deploy its index.")
+              else:
+                  print("The FTP login directory is separate from the web document root.")
+          else:
+              print("The account API did not expose enough information to compare the FTP and web folders.")
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=10) as ftp:
+              ftp.connect(url.hostname,21)
+              ftp.auth()
+              ftp.login(username,password)
+              ftp.prot_p()
+              entries = ftp.nlst()
+              print("A public_html directory appears in the assigned FTP folder listing:", "public_html" in {e.strip("/").rsplit("/",1)[-1] for e in entries})
+          ips = {r[4][0] for r in socket.getaddrinfo(url.hostname, 2083, socket.AF_INET)}
+          if len(ips)==1:
+              ip = next(iter(ips))
+              for scheme,port in (("http",80),("https",443)):
+                  response = subprocess.run(["curl","--silent","--max-time","8","--noproxy","*","--resolve",f"{domain}:{port}:{ip}","--output","/dev/null","--write-out","%{http_code}",f"{scheme}://{domain}/"],capture_output=True,text=True)
+                  code = response.stdout.strip()
+                  print(f"New server direct {scheme.upper()}: HTTP {code if code.isdigit() else 'unknown'}, transport status {response.returncode}.")
+          PY
