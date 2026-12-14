@@ -196,7 +196,8 @@ try {
 <title>Production workspace · The Art of Being</title>
 <link rel="stylesheet" href="styles.css">
 <?php if ($authorized): ?>
-<script src="jspdf.umd.min.js" defer></script>
+<script src="pdf-lib.min.js" defer></script>
+<script src="fontkit.umd.min.js" defer></script>
 <script src="editor.js" defer></script>
 <?php endif; ?>
 </head>
