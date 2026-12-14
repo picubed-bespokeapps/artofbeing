@@ -1,0 +1,142 @@
+name: Check the film domain certificate readiness
+on:
+  push:
+    branches: [diagnostics/webcentral-folder-20261214]
+    paths: ['.github/workflows/check-webcentral-autossl-status.yml']
+permissions: {}
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      CPANEL_TARGET: ${{ secrets.WEBCENTRAL_CPANEL_TARGET }}
+      CPANEL_PASSWORD: ${{ secrets.WEBCENTRAL_CPANEL_PASSWORD }}
+    steps:
+      - name: Read AutoSSL status and verify the certificate without issuing one
+        run: |
+          python3 - <<'PY'
+          import http.client
+          import json
+          import os
+          import re
+          import sys
+          import time
+          from http.cookies import CookieError, SimpleCookie
+          from urllib.parse import urlencode, urlsplit
+
+          target = os.environ.get("CPANEL_TARGET", "")
+          password = os.environ.get("CPANEL_PASSWORD", "")
+          if not target or not password:
+              sys.exit("Webcentral target or password secret is missing.")
+          try:
+              server = json.loads(target)
+              url = urlsplit(server["url"])
+              username = server["username"]
+              if (url.scheme != "https" or not url.hostname or url.port != 2083
+                  or url.username or url.password or url.path not in ("", "/")
+                  or url.query or url.fragment or not isinstance(username, str)
+                  or not username or ":" in username):
+                  raise ValueError
+          except (ValueError, KeyError, TypeError, AttributeError):
+              sys.exit("Webcentral target must provide a username and an HTTPS cPanel origin on port 2083.")
+          origin = f"https://{url.netloc}"
+          connection = http.client.HTTPSConnection(url.hostname, url.port, timeout=15)
+          try:
+              connection.request("GET", f"/?check={time.time_ns()}", headers={
+                  "Cache-Control": "no-cache", "Accept": "text/html",
+              })
+              initial = connection.getresponse()
+              login_page = initial.read()
+              if initial.status != 200:
+                  sys.exit(f"cPanel login page returned HTTP {initial.status}.")
+              prelogin = SimpleCookie()
+              for name, value in initial.getheaders():
+                  if name.lower() == "set-cookie":
+                      prelogin.load(value)
+              if "cprelogin" not in prelogin:
+                  print(f"Login form present: {b'login_form' in login_page}.")
+                  names = ("cprelogin", "cpsession", "PPA_ID")
+                  print("Known cPanel cookie names present:", ", ".join(name for name in names if name in prelogin) or "none")
+                  sys.exit("cPanel login page did not issue its initial login cookie.")
+              connection.request("POST", "/login/?login_only=1",
+                  body=urlencode({"user": username, "pass": password}).encode(),
+                  headers={
+                      "Accept": "application/json",
+                      "Content-Type": "application/x-www-form-urlencoded",
+                      "Origin": origin,
+                      "Referer": f"{origin}/",
+                      "Cookie": prelogin["cprelogin"].OutputString().split(";", 1)[0],
+                  })
+              response = connection.getresponse()
+              if response.status != 200:
+                  detail = response.read().lower()
+                  for marker, description in (
+                      (b"invalid security token", "invalid security token"),
+                      (b"access denied", "access denied"),
+                      (b"blocked by", "access block"),
+                      (b"brute force", "brute-force protection"),
+                      (b"forbidden", "forbidden"),
+                  ):
+                      if marker in detail:
+                          print(f"Sign-in response reported: {description}.")
+                          break
+                  sys.exit(f"cPanel sign-in returned HTTP {response.status}.")
+              cookies = SimpleCookie()
+              for name, value in response.getheaders():
+                  if name.lower() == "set-cookie":
+                      cookies.load(value)
+              session = json.loads(response.read())
+              token = session.get("security_token", "")
+              if not (isinstance(token, str) and re.fullmatch(r"/cpsess[0-9]+", token) and "cpsession" in cookies):
+                  if str(session.get("status")) == "0":
+                      sys.exit("cPanel sign-in did not accept the submitted credentials.")
+                  sys.exit("cPanel did not issue a usable sign-in session.")
+              cookie = cookies["cpsession"].OutputString().split(";", 1)[0]
+          except (OSError, http.client.HTTPException, ValueError, AttributeError, CookieError):
+              sys.exit("cPanel sign-in returned a connection, TLS or response format error.")
+          finally:
+              connection.close()
+          print("cPanel team user sign-in: passed.")
+          domain = username.split("@", 1)[1]
+          docroot = None
+          import socket
+          import subprocess
+          from contextlib import closing
+          def status_call(path):
+              with closing(http.client.HTTPSConnection(url.hostname,url.port,timeout=10)) as c:
+                  c.request("GET",token+path,headers={"Cookie":cookie,"Referer":f"{origin}{token}/","Accept":"application/json"})
+                  response = c.getresponse()
+                  body = response.read()
+                  if response.status!=200:
+                      return response.status, {}
+                  data = json.loads(body)
+                  return response.status, data.get("result",data)
+          for label, path in [
+              ("apex certificate", "/execute/SSL/get_autossl_renewal_status?"+urlencode({"domain":domain})),
+              ("www certificate", "/execute/SSL/get_autossl_renewal_status?"+urlencode({"domain":"www."+domain})),
+              ("AutoSSL job status", "/execute/SSL/is_autossl_check_in_progress"),
+          ]:
+              status,result = status_call(path)
+              payload=result.get("data")
+              print(f"{label}: HTTP {status}, cPanel status {result.get('status')}.")
+              if isinstance(payload,(int,bool)) and label=="AutoSSL job status":
+                  print("AutoSSL active job:", bool(payload))
+              elif isinstance(payload,dict):
+                  for k,v in payload.items():
+                      if isinstance(k,str) and re.fullmatch(r"[a-zA-Z0-9_]{1,70}",k) and isinstance(v,(int,bool)):
+                          print(f"  {k}: {v}")
+              faults=json.dumps(result.get("errors") or []).lower()
+              for marker in ("not authorized","permission denied","not allowed","terms of service","not enabled","does not exist"):
+                  if marker in faults:
+                      print("  cPanel result category: "+marker)
+                      break
+          print("Currently delegated NS:",subprocess.run(["dig","+short","NS",domain],capture_output=True,text=True,timeout=8).stdout.strip().replace("\n",", "))
+          ips={r[4][0] for r in socket.getaddrinfo(url.hostname,2083,socket.AF_INET)}
+          if len(ips)==1:
+              ip=next(iter(ips))
+              for label, host in (("apex",domain),("www","www."+domain)):
+                  check=subprocess.run(["curl","--silent","--show-error","--noproxy","*","--resolve",f"{host}:443:{ip}","--max-time","8","--output","/dev/null","--write-out","%{http_code}",f"https://{host}/"],capture_output=True,text=True)
+                  e=check.stderr.lower()
+                  reason="host name mismatch" if any(x in e for x in ("subject name","alternative certificate subject")) else "self-signed certificate" if "self-signed" in e else "untrusted certificate chain" if "local issuer" in e else "certificate expired" if "expired" in e else "none or unclassified"
+                  print(f"{label} TLS: status {check.stdout.strip() or 'none'}, transport {check.returncode}, {reason}.")
+          PY
