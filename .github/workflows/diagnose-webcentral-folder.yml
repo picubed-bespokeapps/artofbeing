@@ -107,6 +107,9 @@ jobs:
           import posixpath
           import ssl
           import subprocess
+          import socket
+          import hashlib
+          from urllib.request import urlopen
           def get_data(path):
               with closing(http.client.HTTPSConnection(url.hostname, url.port, timeout=10)) as conn:
                   conn.request("GET", token + path, headers={"Cookie": cookie, "Referer": f"{origin}{token}/", "Accept": "application/json"})
@@ -162,10 +165,19 @@ jobs:
               entries = ftp.nlst()
               print("A public_html directory appears in the assigned FTP folder listing:", "public_html" in {e.strip("/").rsplit("/",1)[-1] for e in entries})
           ips = {r[4][0] for r in socket.getaddrinfo(url.hostname, 2083, socket.AF_INET)}
-          if len(ips)==1:
-              ip = next(iter(ips))
-              for scheme,port in (("http",80),("https",443)):
-                  response = subprocess.run(["curl","--silent","--max-time","8","--noproxy","*","--resolve",f"{domain}:{port}:{ip}","--output","/dev/null","--write-out","%{http_code}",f"{scheme}://{domain}/"],capture_output=True,text=True)
-                  code = response.stdout.strip()
-                  print(f"New server direct {scheme.upper()}: HTTP {code if code.isdigit() else 'unknown'}, transport status {response.returncode}.")
+          if len(ips) != 1:
+              sys.exit("Expected one public IPv4 address for the hosting server.")
+          ip = next(iter(ips))
+          expected_url = "https://raw.githubusercontent.com/picubed-bespokeapps/artofbeing/7a7df8c6e9b04e27cd1b067dea647697260b6348/holding/index.html"
+          with urlopen(expected_url, timeout=10) as src:
+              expected = hashlib.sha256(src.read(2000000)).digest()
+          for label, host in (("apex", domain), ("www", "www." + domain)):
+              current = {r[4][0] for r in socket.getaddrinfo(host, 443, socket.AF_INET)}
+              print(f"{label}: public DNS already points only to the new IPv4 address: {current == {ip}}.")
+              for scheme, port in (("http",80),("https",443)):
+                  response = subprocess.run(["curl","--silent","--max-time","7","--noproxy","*","--resolve",f"{host}:{port}:{ip}","--max-filesize","2000000","--write-out","\n%{http_code}",f"{scheme}://{host}/"],capture_output=True)
+                  payload, _, code = response.stdout.rpartition(b"\n")
+                  code = code.decode("ascii", errors="ignore")
+                  same = response.returncode==0 and code=="200" and hashlib.sha256(payload).digest()==expected
+                  print(f"{label}: new server {scheme.upper()} status {code if code.isdigit() else 'unknown'}, transport {response.returncode}, exact holding page: {same}.")
           PY
