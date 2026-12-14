@@ -12,6 +12,7 @@ const STORE = __DIR__ . '/.workspace-private/';
 const DOCUMENT = STORE . 'schedule.json';
 const WORKSPACE = '/production/';
 require_once __DIR__ . '/chapter-order.php';
+require_once __DIR__ . '/schedule-store.php';
 require_once __DIR__ . '/website.php';
 
 function escape(string $value): string {
@@ -23,14 +24,6 @@ function jsonResponse(array $payload, int $status = 200): void {
     header('Content-Type: application/json; charset=UTF-8');
     echo json_encode($payload, JSON_THROW_ON_ERROR);
     exit;
-}
-
-function getDocument(): array {
-    $contents = file_get_contents(DOCUMENT);
-    if ($contents === false) {
-        throw new RuntimeException('Schedule unavailable.');
-    }
-    return json_decode($contents, true, 32, JSON_THROW_ON_ERROR);
 }
 
 function withLock(string $name, callable $operation) {
@@ -81,7 +74,7 @@ function authenticate(string $pin): string {
         if ($fromIp >= 5 || count($history) >= 25) {
             return 'Too many attempts. Please try again in 15 minutes.';
         }
-        if (preg_match('/^[0-9]{3}$/D', $pin) && password_verify($pin, getDocument()['pin_hash'])) {
+        if (preg_match('/^[0-9]{3}$/D', $pin) && password_verify($pin, legacySchedule()['pin_hash'])) {
             return '';
         }
         $history[] = ['ip' => $ip, 'time' => $now];
@@ -112,7 +105,14 @@ $action = $_GET['action'] ?? '';
 $view = $_GET['view'] ?? '';
 $timeline = $view === 'timeline';
 $website = $view === 'website';
-$destination = WORKSPACE . ($timeline ? '?view=timeline' : ($website ? '?view=website' : ''));
+$schedule = $view === 'schedule';
+$dashboard = !$schedule && !$timeline && !$website;
+$tools = [
+    'schedule' => ['Production schedule', 'Edit the schedule and download a fillable PDF.'],
+    'timeline' => ['Timeline', 'Follow the film’s structure and reorder chapters.'],
+    'website' => ['Website CMS', 'Edit the homepage, preview a draft and publish updates.'],
+];
+$destination = WORKSPACE . ($dashboard ? '' : '?view=' . $view);
 $error = '';
 
 try {
@@ -121,7 +121,11 @@ try {
             jsonResponse(['error' => 'Enter the PIN again to access the workspace.'], 401);
         }
         if ($method === 'GET') {
-            if ($action === 'schedule') jsonResponse(publicDocument(getDocument()));
+            if ($action === 'schedule') {
+                $document = withLock('schedule.lock', 'getDocument');
+                header('X-Schedule-Storage: ' . (scheduleDatabase() === null ? 'file' : 'sqlite'));
+                jsonResponse(publicDocument($document));
+            }
             $source = readHomepage();
             [$draft, $published, $hash] = websiteState($source);
             if ($action === 'website') jsonResponse(publicWebsiteState($draft, $published, $hash));
@@ -156,7 +160,7 @@ try {
                 if ($reordered === null) return [400, ['error' => 'The chapter order did not match the saved schedule.']];
                 $doc['rows'] = $reordered;
                 $doc['revision'] += 1;
-                writeJson(DOCUMENT, $doc);
+                saveDocument($doc);
                 return [200, publicDocument($doc)];
             }
             $values = $request['values'] ?? null;
@@ -172,7 +176,7 @@ try {
             }
             unset($row);
             $doc['revision'] += 1;
-            writeJson(DOCUMENT, $doc);
+            saveDocument($doc);
             return [200, publicDocument($doc)];
         });
         jsonResponse($reply[1], $reply[0]);
@@ -216,13 +220,13 @@ try {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="<?= escape($_SESSION['csrf']) ?>">
-<title>Production workspace · The Art of Being</title>
+<title><?= escape($authorized && !$dashboard ? $tools[$view][0] : 'Production team dashboard') ?> · The Art of Being</title>
 <link rel="stylesheet" href="styles.css">
 <?php if ($authorized && $website): ?>
 <script src="website.js" defer></script>
 <?php elseif ($authorized && $timeline): ?>
 <script src="timeline.js" defer></script>
-<?php elseif ($authorized): ?>
+<?php elseif ($authorized && $schedule): ?>
 <script src="pdf-lib.min.js" defer></script>
 <script src="fontkit.umd.min.js" defer></script>
 <script src="editor.js" defer></script>
@@ -230,7 +234,7 @@ try {
 </head>
 <body>
 <header class="masthead">
-  <a class="brand" href="/production/">The Art of Being</a>
+  <a class="brand" href="/production/"<?= $authorized ? ' aria-label="The Art of Being production dashboard"' : '' ?>>The Art of Being</a>
   <?php if ($authorized): ?>
   <form method="post" action="/production/">
     <input type="hidden" name="csrf" value="<?= escape($_SESSION['csrf']) ?>">
@@ -250,17 +254,27 @@ try {
     <button class="primary" type="submit">Open workspace</button>
   </form>
 </main>
+<?php elseif ($dashboard): ?>
+<main class="team-home">
+  <h1>Production team dashboard</h1>
+  <nav class="team-tools" aria-label="Production tools">
+    <?php foreach ($tools as $key => [$label, $description]): ?>
+    <a class="tool-card" href="?view=<?= escape($key) ?>">
+      <h2><?= escape($label) ?></h2>
+      <p><?= escape($description) ?></p>
+      <span aria-hidden="true">→</span>
+    </a>
+    <?php endforeach; ?>
+  </nav>
+</main>
 <?php else: ?>
 <main class="dashboard">
   <aside class="sidebar">
     <nav aria-label="Production navigation">
-      <h2>Docs</h2>
-      <a href="/production/#schedule"<?= ($timeline || $website) ? '' : ' aria-current="page"' ?>>Production schedule</a>
-      <a href="/production/?view=timeline"<?= $timeline ? ' aria-current="page"' : '' ?>>Timeline</a>
-    </nav>
-    <nav aria-label="Website navigation">
-      <h2>Website</h2>
-      <a href="/production/?view=website"<?= $website ? ' aria-current="page"' : '' ?>>Edit homepage</a>
+      <a href="/production/">Team dashboard</a>
+      <?php foreach ($tools as $key => [$label, $description]): ?>
+      <a href="?view=<?= escape($key) ?>"<?= $view === $key ? ' aria-current="page"' : '' ?>><?= escape($label) ?></a>
+      <?php endforeach; ?>
     </nav>
     <nav id="sections" aria-label="Schedule sections"></nav>
   </aside>

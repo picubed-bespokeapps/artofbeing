@@ -20,6 +20,7 @@ jobs:
           php -l production/index.php
           php -l production/chapter-order.php
           php -l production/website.php
+          php -l production/schedule-store.php
           node --check production/editor.js
           node --check production/timeline.js
           node --check production/website.js

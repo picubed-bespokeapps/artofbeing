@@ -57,7 +57,7 @@ def verify_current_deployment(ftp):
     ftp.cwd(PRIVATE)
     if download(ftp, ".htaccess") != LOCKDOWN:
         raise RuntimeError("The private schedule directory configuration changed.")
-    if read_web(PRIVATE + "/schedule.json")[0] != 403:
+    if any(read_web(PRIVATE + "/" + name)[0] != 403 for name in ("schedule.json", "production.sqlite3", "production.sqlite3-journal")):
         raise RuntimeError("The live site does not deny direct schedule access.")
     ftp.size("schedule.json")
     print("Existing production document root and private schedule verified.", flush=True)
@@ -104,12 +104,12 @@ def deploy():
             font_license = Path("/usr/share/doc/fonts-dejavu-core/copyright")
             if font_license.is_file():
                 upload(ftp, "DejaVu.LICENSE.txt", font_license.read_bytes())
-            for name in ("styles.css", "editor.js", "timeline.js", "website.js", "chapter-order.php", "website.php", "index.php"):
+            for name in ("styles.css", "editor.js", "timeline.js", "website.js", "chapter-order.php", "website.php", "schedule-store.php", "index.php"):
                 upload(ftp, name, (ROOT / name).read_bytes())
             status, page = read_web("?verify=" + uuid.uuid4().hex)
             if status != 200 or b'Production workspace' not in page or b'Enter your PIN' not in page or b'<?php' in page:
                 raise RuntimeError("Production workspace sign-in page failed the live check.")
-            if read_web(PRIVATE + "/schedule.json")[0] != 403:
+            if any(read_web(PRIVATE + "/" + name)[0] != 403 for name in ("schedule.json", "production.sqlite3", "production.sqlite3-journal")):
                 raise RuntimeError("The schedule data is reachable outside the gate.")
             print("Live production sign-in page verified. Schedule storage is private.")
 
