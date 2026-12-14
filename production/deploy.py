@@ -49,46 +49,18 @@ def download(ftp, name):
     return data.getvalue()
 
 
-def mkdir(ftp, name):
-    current = ftp.pwd()
-    try:
-        ftp.cwd(name)
-    except ftplib.error_perm:
-        ftp.mkd(name)
-    else:
-        ftp.cwd(current)
-
-
-def exists(ftp, name):
-    try:
-        ftp.size(name)
-        return True
-    except ftplib.error_perm as error:
-        if str(error).startswith("550"):
-            return False
-        raise
-
-
-def prepare_private(ftp):
-    mkdir(ftp, "production")
+def verify_current_deployment(ftp):
     ftp.cwd("production")
-    probe = "production-check-" + uuid.uuid4().hex + ".txt"
-    marker = uuid.uuid4().hex.encode()
-    upload(ftp, probe, marker)
-    try:
-        if read_web(probe) != (200, marker):
-            raise RuntimeError("FTPS directory does not match the live production URL.")
-    finally:
-        ftp.delete(probe)
-    mkdir(ftp, PRIVATE)
+    stylesheet = download(ftp, "styles.css")
+    if not stylesheet or read_web("styles.css") != (200, stylesheet):
+        raise RuntimeError("The existing public stylesheet does not match the FTPS directory.")
     ftp.cwd(PRIVATE)
-    upload(ftp, ".htaccess", LOCKDOWN)
-    upload(ftp, probe, marker)
-    try:
-        if read_web(f"{PRIVATE}/{probe}")[0] != 403:
-            raise RuntimeError("Private workspace storage is not blocked from HTTP.")
-    finally:
-        ftp.delete(probe)
+    if download(ftp, ".htaccess") != LOCKDOWN:
+        raise RuntimeError("The private schedule directory configuration changed.")
+    if read_web(PRIVATE + "/schedule.json")[0] != 403:
+        raise RuntimeError("The live site does not deny direct schedule access.")
+    ftp.size("schedule.json")
+    print("Existing production document root and private schedule verified.", flush=True)
 
 
 def deploy():
@@ -106,10 +78,7 @@ def deploy():
             ftp.login(username, os.environ["CPANEL_PASSWORD"])
             ftp.prot_p()
             ftp.voidcmd("TYPE I")
-            prepare_private(ftp)
-            print("Production URL mapped and private storage access denied as expected.", flush=True)
-            if not exists(ftp, "schedule.json"):
-                raise RuntimeError("The existing private schedule is required for this deployment.")
+            verify_current_deployment(ftp)
         finally:
             ftp.close()
 
