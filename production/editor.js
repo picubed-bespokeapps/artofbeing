@@ -135,70 +135,106 @@ window.addEventListener("beforeunload", event => {
   }
 });
 
-function downloadPdf() {
-  const { jsPDF } = window.jspdf;
-  const metric = new jsPDF({ unit: "pt", format: "a4" });
-  const width = metric.internal.pageSize.getWidth();
-  const defaultHeight = metric.internal.pageSize.getHeight();
+function wrappedLineCount(text, font, size, maxWidth) {
+  let count = 0;
+  for (const paragraph of text.split("\n")) {
+    let line = "";
+    for (const word of paragraph.split(/\s+/)) {
+      const candidate = line ? line + " " + word : word;
+      if (font.widthOfTextAtSize(candidate, size) > maxWidth && line) {
+        count++;
+        line = word;
+      } else {
+        line = candidate;
+      }
+      while (line && font.widthOfTextAtSize(line, size) > maxWidth) {
+        let length = Math.max(1, Math.floor(line.length * maxWidth / font.widthOfTextAtSize(line, size)));
+        while (length > 1 && font.widthOfTextAtSize(line.slice(0, length), size) > maxWidth) length--;
+        line = line.slice(length);
+        count++;
+      }
+    }
+    count++;
+  }
+  return count;
+}
+
+async function asset(name) {
+  const response = await fetch(name);
+  if (!response.ok) throw new Error("PDF font unavailable.");
+  return response.arrayBuffer();
+}
+
+async function downloadPdf() {
+  const { PDFDocument, rgb } = window.PDFLib;
+  const pdf = await PDFDocument.create();
+  pdf.registerFontkit(window.fontkit);
+  const fontBytes = await Promise.all([asset("DejaVuSans.ttf"), asset("DejaVuSans-Bold.ttf")]);
+  const [normal, bold] = await Promise.all(fontBytes.map(bytes => pdf.embedFont(bytes)));
+  const form = pdf.getForm();
+  const width = 595.28;
+  const defaultHeight = 841.89;
+  const margin = 46;
+  const rowWidth = width - 2 * margin;
   const values = currentValues();
   const groups = groupedRows(documentState.rows.map(row => ({ ...row, text: values[row.id] })));
   const filmTitle = values[documentState.rows[0].id] || "The Art of Being";
-  const margin = 46;
-  const rowWidth = width - 2 * margin;
-  const colors = { section: "#ddf3e6", chapter: "#ddf3e6", segue: "#e1d8f2", intro: "#edf4ef", closing: "#edf4ef", credits: "#edf4ef" };
+  const colors = {
+    chapter: rgb(.87, .95, .90), section: rgb(.87, .95, .90),
+    segue: rgb(.89, .85, .96), intro: rgb(.93, .96, .94),
+    closing: rgb(.93, .96, .94), credits: rgb(.93, .96, .94),
+  };
+  const ink = rgb(.14, .30, .25);
+  pdf.setTitle(`${filmTitle} – Production schedule`);
 
-  for (const group of groups) {
-    group.height = 77;
+  for (const [index, group] of groups.entries()) {
+    let total = 0;
     for (const row of group.rows) {
-      row.size = row.type === "document" ? 21 : row.type === "section" ? 16 : 11;
-      row.bold = row.type !== "detail";
-      metric.setFont("helvetica", row.bold ? "bold" : "normal");
-      metric.setFontSize(row.size);
-      const lines = metric.splitTextToSize(row.text || " ", rowWidth - 23);
-      row.height = Math.max(27, lines.length * row.size * 1.3 + 15);
-      group.height += row.height + 3;
+      row.size = row.type === "document" ? 20 : row.type === "section" ? 15 : 10.5;
+      row.font = row.type === "detail" ? normal : bold;
+      const lines = wrappedLineCount(row.text, row.font, row.size, rowWidth - 28);
+      row.height = Math.max(25, lines * row.size * 1.43 + 12);
+      total += row.height + 3;
     }
-    group.height = Math.max(defaultHeight, Math.ceil(group.height + 48));
-  }
-
-  const pdf = new jsPDF({ unit: "pt", format: [width, groups[0].height] });
-  pdf.setProperties({ title: `${filmTitle} – Production schedule` });
-  groups.forEach((group, index) => {
-    if (index) pdf.addPage([width, group.height], "portrait");
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(10);
-    pdf.setTextColor("#33594b");
-    pdf.text("PRODUCTION SCHEDULE", margin, 43);
-    let y = 66;
+    const height = Math.max(defaultHeight, Math.ceil(total + 115));
+    const page = pdf.addPage([width, height]);
+    page.drawText("PRODUCTION SCHEDULE", { x: margin, y: height - 42, size: 9, font: normal, color: ink });
+    let top = height - 61;
     for (const row of group.rows) {
+      const y = top - row.height;
       if (colors[row.type]) {
-        pdf.setFillColor(colors[row.type]);
-        pdf.roundedRect(margin, y, rowWidth, row.height, 3, 3, "F");
+        page.drawRectangle({ x: margin, y, width: rowWidth, height: row.height, color: colors[row.type] });
       }
-      const field = new pdf.AcroFormTextField();
-      field.fieldName = row.id;
-      field.Rect = [margin + 7, y + 3, rowWidth - 14, row.height - 6];
-      field.multiline = true;
-      field.fontName = "helvetica";
-      field.fontStyle = row.bold ? "bold" : "normal";
-      field.fontSize = row.size;
-      field.value = row.text;
-      field.defaultValue = row.text;
-      pdf.addField(field);
-      y += row.height + 3;
+      const field = form.createTextField(row.id);
+      field.enableMultiline();
+      field.setText(row.text);
+      field.addToPage(page, {
+        x: margin + 7, y: y + 3, width: rowWidth - 14, height: row.height - 6,
+        font: row.font, borderWidth: 0, backgroundColor: colors[row.type] || rgb(1, 1, 1),
+      });
+      field.setFontSize(row.size);
+      field.updateAppearances(row.font);
+      top = y - 3;
     }
-    pdf.setFontSize(9);
-    pdf.setTextColor("#33594b");
-    pdf.text(`${index + 1} / ${groups.length}`, width - margin, group.height - 26, { align: "right" });
-  });
-  pdf.save("The-Art-of-Being-Production-Schedule.pdf");
+    page.drawText(`${index + 1} / ${groups.length}`, { x: width - margin - 24, y: 24, size: 9, font: normal, color: ink });
+  }
+  const bytes = await pdf.save({updateFieldAppearances: false});
+  const url = URL.createObjectURL(new Blob([bytes], {type: "application/pdf"}));
+  const link = document.createElement("a");
+  link.download = "The-Art-of-Being-Production-Schedule.pdf";
+  link.href = url;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-download.addEventListener("click", () => {
+download.addEventListener("click", async () => {
+  download.disabled = true;
   try {
-    downloadPdf();
+    await downloadPdf();
   } catch (error) {
     status("The PDF could not be generated. Your schedule is still available here.", true);
+  } finally {
+    download.disabled = false;
   }
 });
 
