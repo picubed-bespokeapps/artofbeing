@@ -65,3 +65,18 @@ h1 { font: clamp(1.8rem, 4vw, 2.7rem)/1.1 Georgia, serif; margin: 0; }
   .field { grid-template-columns: 1fr; gap: .1rem; }
   .field label { padding: .15rem .5rem 0; }
 }
+
+#timeline-status { flex-basis: 100%; color: var(--muted); margin: 0; font-size: .87rem; }
+.timeline-section { position: relative; padding-left: 1.5rem; margin: 0 0 2rem .5rem; border-left: 2px solid #c7dcd1; scroll-margin: 1rem; }
+.timeline-section::before {
+  content: ""; position: absolute; top: 1.08rem; left: -.45rem; width: .75rem; height: .75rem;
+  border-radius: 50%; background: #2f7562; box-shadow: 0 0 0 4px #f4f7f4;
+}
+.timeline-period { font: 1.7rem Georgia, serif; margin: .25rem 0 1rem; }
+.timeline-chapter { background: #fff; padding: .9rem 1rem; margin: .7rem 0; border: 1px solid var(--border); border-radius: .55rem; }
+.timeline-chapter h3 { font-size: .95rem; margin: 0; color: var(--forest); }
+.timeline-chapter h4 { font-size: 1rem; margin: .7rem 0 .25rem; }
+.timeline-chapter p { margin: .35rem 0; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.timeline-segue, .timeline-bookend { padding: .65rem .75rem; border-radius: .4rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.timeline-segue { background: #f0eafa; margin: 0 0 .8rem; }
+.timeline-bookend { background: #e9f5ee; }
