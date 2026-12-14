@@ -1,0 +1,59 @@
+name: Compare authoritative DNS before the film site move
+on:
+  push:
+    branches: [diagnostics/webcentral-folder-20261214]
+    paths: ['.github/workflows/verify-public-dns-migration.yml']
+permissions: {}
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Compare website and mail DNS at old and new nameservers
+        run: |
+          python3 - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          import re
+          import shutil
+          import subprocess
+          domain = "theartofbeing-themovie.com."
+          options = ["+time=3", "+tries=1", "+noall", "+comments", "+answer"]
+          if not shutil.which("dig"):
+              raise SystemExit("The DNS lookup command is unavailable.")
+          def lookup(where, name, typ):
+              args = ["dig", *options]
+              if where != "public":
+                  args += ["+norecurse", "@" + where]
+              resp = subprocess.run(args + [name, typ], capture_output=True, text=True, timeout=8)
+              rows = []
+              for line in resp.stdout.splitlines():
+                  if not line or line.startswith(";"):
+                      continue
+                  fields = line.split(None, 4)
+                  if len(fields)==5 and fields[2]=="IN":
+                      rows.append((fields[0], fields[3], fields[4]))
+              match = re.search(r"status: ([A-Z]+)",resp.stdout)
+              status = match.group(1) if match else "no reply"
+              aa = bool(re.search(r"flags: [^;]*\baa\b",resp.stdout))
+              return status,aa,rows
+          main = [("NS",""),("A",""),("AAAA",""),("A","www."),("AAAA","www."),("MX",""),("A","mail."),("AAAA","mail."),("TXT",""),("TXT","_dmarc."),("TXT","default._domainkey."),("CAA",""),("SRV","_autodiscover._tcp."),("CNAME","autodiscover."),("A","autodiscover.")]
+          group = ["public", "ns1.justhost.com", "ns2.justhost.com", *[f"ns{i}.mysecurecloudhost.com" for i in range(1,5)]]
+          def compare(ns):
+              pairs = [("SOA",""),("NS",""),("A",""),("MX","")] if ns.startswith(("ns2.justhost","ns2.mysecure","ns3.mysecure","ns4.mysecure")) else main
+              if ns=="public":
+                  pairs = [("NS",""),("A",""),("MX",""),("DS","")]
+              print("Resolver "+ns, flush=True)
+              with ThreadPoolExecutor(max_workers=8) as tp:
+                  results = list(tp.map(lambda q:lookup(ns, q[1]+domain,q[0]),pairs))
+              for (typ,label),(status,aa,rows) in zip(pairs,results):
+                  out = []
+                  for n, et, v in rows:
+                      if et=="TXT" and label=="default._domainkey.":
+                          v = "DKIM TXT present"
+                      if et=="TXT" and not label and "v=spf1" not in v.lower():
+                          v = "other apex TXT present"
+                      out.append(et+" "+v)
+                  print(f"{label.rstrip('.') or '@'} {typ} {status} authoritative={aa}: {'; '.join(out) or 'none'}", flush=True)
+          for ns in group:
+              compare(ns)
+          PY
