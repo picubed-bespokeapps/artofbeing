@@ -22,6 +22,7 @@ jobs:
           import os
           import re
           import sys
+          import time
           from http.cookies import CookieError, SimpleCookie
           from urllib.parse import urlencode, urlsplit
 
@@ -43,9 +44,11 @@ jobs:
           origin = f"https://{url.netloc}"
           connection = http.client.HTTPSConnection(url.hostname, url.port, timeout=15)
           try:
-              connection.request("GET", "/")
+              connection.request("GET", f"/?check={time.time_ns()}", headers={
+                  "Cache-Control": "no-cache", "Accept": "text/html",
+              })
               initial = connection.getresponse()
-              initial.read()
+              login_page = initial.read()
               if initial.status != 200:
                   sys.exit(f"cPanel login page returned HTTP {initial.status}.")
               prelogin = SimpleCookie()
@@ -53,6 +56,9 @@ jobs:
                   if name.lower() == "set-cookie":
                       prelogin.load(value)
               if "cprelogin" not in prelogin:
+                  print(f"Login form present: {b'login_form' in login_page}.")
+                  names = ("cprelogin", "cpsession", "PPA_ID")
+                  print("Known cPanel cookie names present:", ", ".join(name for name in names if name in prelogin) or "none")
                   sys.exit("cPanel login page did not issue its initial login cookie.")
               connection.request("POST", "/login/?login_only=1",
                   body=urlencode({"user": username, "pass": password}).encode(),
