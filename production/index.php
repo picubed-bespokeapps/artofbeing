@@ -19,6 +19,10 @@ function escape(string $value): string {
     return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+function stylesheet(string $name): string {
+    return $name . '?v=' . substr(hash_file('sha256', __DIR__ . '/' . $name), 0, 12);
+}
+
 function jsonResponse(array $payload, int $status = 200): void {
     http_response_code($status);
     header('Content-Type: application/json; charset=UTF-8');
@@ -221,7 +225,10 @@ try {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="<?= escape($_SESSION['csrf']) ?>">
 <title><?= escape($authorized && !$dashboard ? $tools[$view][0] : 'Production team dashboard') ?> · The Art of Being</title>
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="<?= escape(stylesheet('styles.css')) ?>">
+<?php if ($dashboard || !$authorized): ?>
+<link rel="stylesheet" href="<?= escape(stylesheet('team-dashboard.css')) ?>">
+<?php endif; ?>
 <?php if ($authorized && $website): ?>
 <script src="website.js" defer></script>
 <?php elseif ($authorized && $timeline): ?>
@@ -232,9 +239,14 @@ try {
 <script src="editor.js" defer></script>
 <?php endif; ?>
 </head>
-<body>
+<body<?= $dashboard || !$authorized ? ' class="team-shell"' : '' ?>>
 <header class="masthead">
-  <a class="brand" href="/production/"<?= $authorized ? ' aria-label="The Art of Being production dashboard"' : '' ?>>The Art of Being</a>
+  <a class="brand" href="/production/"<?= $authorized ? ' aria-label="The Art of Being production dashboard"' : '' ?>>
+    <?php if ($dashboard || !$authorized): ?>
+    <img class="brand-mark" src="film-mark.webp" width="49" height="27" alt="">
+    <?php endif; ?>
+    <span>The Art of Being</span>
+  </a>
   <?php if ($authorized): ?>
   <form method="post" action="/production/">
     <input type="hidden" name="csrf" value="<?= escape($_SESSION['csrf']) ?>">
@@ -256,13 +268,23 @@ try {
 </main>
 <?php elseif ($dashboard): ?>
 <main class="team-home">
-  <h1>Production team dashboard</h1>
+  <section class="team-hero" aria-labelledby="dashboard-title">
+    <div class="team-intro">
+      <p>Welcome, team</p>
+      <h1 id="dashboard-title">Production team dashboard</h1>
+      <span class="hero-rule" aria-hidden="true"></span>
+    </div>
+    <div class="film-art">
+      <img src="film-artwork.webp" width="640" height="616" alt="Film artwork featuring a globe encircled by people, a filmstrip, and two dolphins">
+    </div>
+  </section>
   <nav class="team-tools" aria-label="Production tools">
     <?php foreach ($tools as $key => [$label, $description]): ?>
     <a class="tool-card" href="?view=<?= escape($key) ?>">
+      <span class="tool-icon tool-icon--<?= escape($key) ?>" aria-hidden="true"></span>
       <h2><?= escape($label) ?></h2>
       <p><?= escape($description) ?></p>
-      <span aria-hidden="true">→</span>
+      <span class="tool-arrow" aria-hidden="true">→</span>
     </a>
     <?php endforeach; ?>
   </nav>

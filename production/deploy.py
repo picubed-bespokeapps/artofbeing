@@ -1,4 +1,5 @@
 import ftplib
+import hashlib
 import io
 import json
 import os
@@ -16,6 +17,7 @@ BASE = "https://theartofbeing-themovie.com/production/"
 ROOT = Path(__file__).parent
 PRIVATE = ".workspace-private"
 LOCKDOWN = b"Require all denied\n"
+DASHBOARD_ASSETS = ("team-dashboard.css", "film-mark.webp", "film-artwork.webp")
 HTTP = urllib.request.build_opener()
 
 
@@ -52,7 +54,7 @@ def download(ftp, name):
 def verify_current_deployment(ftp):
     ftp.cwd("production")
     stylesheet = download(ftp, "styles.css")
-    if not stylesheet or read_web("styles.css") != (200, stylesheet):
+    if not stylesheet or read_web("styles.css?verify=" + uuid.uuid4().hex) != (200, stylesheet):
         raise RuntimeError("The existing public stylesheet does not match the FTPS directory.")
     ftp.cwd(PRIVATE)
     if download(ftp, ".htaccess") != LOCKDOWN:
@@ -104,11 +106,16 @@ def deploy():
             font_license = Path("/usr/share/doc/fonts-dejavu-core/copyright")
             if font_license.is_file():
                 upload(ftp, "DejaVu.LICENSE.txt", font_license.read_bytes())
-            for name in ("styles.css", "editor.js", "timeline.js", "website.js", "chapter-order.php", "website.php", "schedule-store.php", "index.php"):
+            for name in (*DASHBOARD_ASSETS, "styles.css", "editor.js", "timeline.js", "website.js", "chapter-order.php", "website.php", "schedule-store.php", "index.php"):
                 upload(ftp, name, (ROOT / name).read_bytes())
             status, page = read_web("?verify=" + uuid.uuid4().hex)
             if status != 200 or b'Production workspace' not in page or b'Enter your PIN' not in page or b'<?php' in page:
                 raise RuntimeError("Production workspace sign-in page failed the live check.")
+            for name in DASHBOARD_ASSETS:
+                data = (ROOT / name).read_bytes()
+                version = hashlib.sha256(data).hexdigest()[:12]
+                if read_web(name + "?v=" + version) != (200, data):
+                    raise RuntimeError("A production dashboard design asset failed the live check.")
             if any(read_web(PRIVATE + "/" + name)[0] != 403 for name in ("schedule.json", "production.sqlite3", "production.sqlite3-journal")):
                 raise RuntimeError("The schedule data is reachable outside the gate.")
             print("Live production sign-in page verified. Schedule storage is private.")

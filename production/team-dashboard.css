@@ -1,0 +1,161 @@
+.team-shell {
+  --paper: #f7f3ec;
+  --pine: #102d29;
+  min-height: 100vh;
+  background: var(--paper);
+}
+.team-shell .masthead {
+  min-height: 76px;
+  gap: .65rem;
+  padding-inline: max(clamp(1rem, 5vw, 4.5rem), calc((100% - 1140px) / 2));
+  border-color: #e3ddd1;
+  background: #fffdf9;
+}
+.team-shell .brand {
+  display: inline-flex;
+  gap: .7rem;
+  align-items: center;
+  font-size: clamp(1.13rem, 3.5vw, 1.48rem);
+  line-height: 1.15;
+}
+.brand-mark {
+  width: 49px;
+  height: 34px;
+  padding: 4px 5px;
+  object-fit: contain;
+  background: var(--pine);
+  border-radius: .45rem;
+}
+.team-shell .masthead button { white-space: nowrap; }
+.team-shell .gate { border-color: #e3ddd1; box-shadow: 0 18px 38px #193c2010; background: #fffdf9; }
+
+.team-home {
+  width: min(100%, 1290px);
+  margin-inline: auto;
+  padding: clamp(1.3rem, 4vw, 3.25rem) clamp(1rem, 5.8vw, 4.7rem) 4rem;
+}
+.team-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .75fr);
+  align-items: center;
+  padding: clamp(1.5rem, 4.8vw, 4.15rem);
+  gap: clamp(1.25rem, 5vw, 4rem);
+  min-height: 365px;
+  color: #fffdf6;
+  border-radius: 1.35rem;
+  background: radial-gradient(ellipse at 90% 29%, #425937 0%, transparent 63%),
+    linear-gradient(125deg, #102d29, #253e31);
+}
+.team-intro p {
+  margin: 0 0 1.05rem;
+  color: #ecd6a5;
+  font-size: .87rem;
+  font-weight: 650;
+  letter-spacing: .10em;
+}
+.team-intro h1 {
+  max-width: 12ch;
+  font-size: clamp(2.45rem, 5.2vw, 4.65rem);
+  line-height: 1.02;
+  letter-spacing: -.04em;
+  text-wrap: balance;
+}
+.hero-rule {
+  display: block;
+  width: 3.6rem;
+  height: 2px;
+  margin-top: 1.55rem;
+  border-radius: 2px;
+  background: #c4a775;
+}
+.film-art {
+  justify-self: end;
+  width: min(100%, 335px);
+  padding: .55rem;
+  border: 1px solid #ffffff47;
+  border-radius: .95rem;
+  background: #ffffff14;
+  box-shadow: 0 18px 36px #081a1355;
+}
+.film-art img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: .48rem;
+}
+.team-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 1rem;
+  margin-top: 1.15rem;
+}
+.tool-card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: .65rem;
+  min-width: 0;
+  min-height: 10rem;
+  padding: 1.24rem 3.15rem 1.24rem 1.24rem;
+  border: 1px solid #e3ddd1;
+  border-radius: .88rem;
+  color: var(--pine);
+  background: #fffdf9;
+  text-decoration: none;
+  box-shadow: 0 2px 4px #372b1506;
+}
+.tool-card:hover {
+  border-color: #969e82;
+  background: #fff;
+  box-shadow: 0 5px 16px #372b1510;
+}
+.tool-card h2 { margin: 0; font: 1.43rem/1.15 Georgia, serif; }
+.tool-card p { margin: 0; color: #455951; font-size: .91rem; line-height: 1.46; }
+.tool-arrow {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  top: 1.24rem;
+  right: 1.24rem;
+  width: 1.94rem;
+  height: 1.94rem;
+  border: 1px solid #e3ddd1;
+  border-radius: 50%;
+  font-size: 1.2rem;
+}
+.tool-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2.45rem;
+  height: 2.45rem;
+  border-radius: .65rem;
+  background: #e6eee3;
+  color: #34664b;
+}
+.tool-icon--timeline { background: #f4e9d4; color: #806122; }
+.tool-icon--website { background: #e7edf4; color: #3a6385; }
+.tool-icon::before, .tool-icon::after { content: ""; display: block; }
+.tool-icon--schedule::before { width: 14px; height: 16px; border: 1.5px solid; border-radius: 2px; }
+.tool-icon--schedule::after {
+  position: absolute; width: 8px; height: 1.5px; background: currentColor;
+  transform: translateY(-3px); box-shadow: 0 4px currentColor, 0 8px currentColor;
+}
+.tool-icon--timeline::before { height: 18px; width: 1.5px; background: currentColor; }
+.tool-icon--timeline::after {
+  position: absolute; width: 5px; height: 5px; border-radius: 50%; background: currentColor;
+  transform: translateY(-7px); box-shadow: 0 7px currentColor, 0 14px currentColor;
+}
+.tool-icon--website::before { width: 17px; height: 13px; border: 1.5px solid; border-radius: 2px; }
+.tool-icon--website::after { position: absolute; width: 17px; border-top: 1.5px solid; transform: translateY(-3px); }
+
+@media (max-width: 720px) {
+  .team-hero { min-height: 0; gap: 1.25rem; }
+}
+@media (max-width: 535px) {
+  .team-hero { grid-template-columns: 1fr; }
+  .team-intro h1 { max-width: 14ch; text-wrap: initial; }
+  .film-art { justify-self: start; width: min(100%, 205px); }
+  .hero-rule { margin-top: 1rem; }
+  .tool-card { min-height: 0; }
+}
