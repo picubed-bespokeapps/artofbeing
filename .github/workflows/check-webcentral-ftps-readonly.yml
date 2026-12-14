@@ -1,0 +1,62 @@
+name: Check encrypted file-transfer access
+on:
+  push:
+    branches: [diagnostics/webcentral-ftps-20261214]
+    paths: ['.github/workflows/check-webcentral-ftps-readonly.yml']
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      HOSTING_TARGET: ${{ secrets.WEBCENTRAL_CPANEL_TARGET }}
+      HOSTING_PASSWORD: ${{ secrets.WEBCENTRAL_CPANEL_PASSWORD }}
+    steps:
+      - name: Verify encrypted login and directory listing
+        run: |
+          python3 - <<'PY'
+          import ftplib
+          import json
+          import os
+          import ssl
+          import sys
+          from urllib.parse import urlsplit
+
+          try:
+              target = json.loads(os.environ["HOSTING_TARGET"])
+              origin = urlsplit(target["url"])
+              user = target["username"]
+              password = os.environ["HOSTING_PASSWORD"]
+              if not (origin.scheme == "https" and origin.hostname and origin.port == 2083
+                      and not origin.username and not origin.password
+                      and not origin.query and not origin.fragment and origin.path in ("", "/")
+                      and isinstance(user, str) and user and password
+                      and not any(c in user or c in password for c in ("\r", "\n"))):
+                  raise ValueError
+          except (KeyError, ValueError, TypeError, AttributeError):
+              sys.exit("FTPS check not started: missing or invalid hosting settings.")
+          stage = "connection"
+          try:
+              with ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=12) as ftp:
+                  ftp.connect(origin.hostname, 21)
+                  stage = "TLS negotiation"
+                  ftp.auth()
+                  stage = "team login"
+                  ftp.login(user, password, secure=True)
+                  print("FTPS team sign-in: passed.")
+                  stage = "encrypted directory listing"
+                  ftp.prot_p()
+                  ftp.retrlines("LIST", lambda _line: None)
+                  print("FTPS assigned directory listing: passed.")
+                  print("Read-only check: no file was downloaded, uploaded, modified or disclosed.")
+          except ssl.SSLCertVerificationError:
+              sys.exit("FTPS check stopped: the server certificate could not be verified.")
+          except ftplib.Error as exc:
+              reply_code = str(exc)[:3]
+              if reply_code not in ("421", "425", "426", "430", "431", "434", "450", "451", "452",
+                                    "500", "501", "502", "503", "504", "522", "530", "534", "550"):
+                  reply_code = "unclassified"
+              sys.exit(f"FTPS {stage} failed: FTP response {reply_code}.")
+          except (OSError, EOFError):
+              sys.exit(f"FTPS {stage} failed: connection or TLS error.")
+          PY
