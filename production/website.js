@@ -9,6 +9,15 @@ const publish = document.querySelector("#publish-website");
 const reset = document.querySelector("#reset-website");
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
 const fields = ["title", "headline", "credit", "imageAlt"];
+const library = document.querySelector("#image-library");
+const libraryGrid = document.querySelector("#media-grid");
+const libraryStatus = document.querySelector("#image-library-status");
+const uploadForm = document.querySelector("#image-upload");
+const uploadButton = uploadForm.querySelector("button");
+const heroFields = document.querySelector("#hero-image-fields");
+let media = [];
+let mediaTarget = null;
+let mediaBusy = false;
 let saved;
 let busy = false;
 
@@ -20,11 +29,140 @@ function make(parent, tag, text, className) {
   return node;
 }
 
+function imageUrl(id) {
+  return `?action=library-image&id=${encodeURIComponent(id)}`;
+}
+
+function libraryMessage(message, error = false) {
+  libraryStatus.textContent = message;
+  libraryStatus.classList.toggle("error", error);
+}
+
+function listImages(data) {
+  media = data.images;
+  libraryMessage(`JPEG, PNG, WebP or GIF · Up to ${Math.floor(data.maxBytes / 1024 / 1024 * 10) / 10} MB per image.`);
+  libraryGrid.replaceChildren();
+  if (!media.length) make(libraryGrid, "p", "No images uploaded yet.");
+  for (const entry of media) {
+    const card = make(libraryGrid, "article", "", "media-card");
+    const image = make(card, "img");
+    image.src = imageUrl(entry.id);
+    image.alt = "";
+    image.loading = "lazy";
+    const title = make(card, "h3", entry.name);
+    title.tabIndex = -1;
+    if (data.uploaded === entry.id) title.focus();
+    make(card, "p", `${entry.width} × ${entry.height} px`);
+    const actions = make(card, "div", "", "media-card-actions");
+    const link = make(actions, "a", "Download", "button-link");
+    link.href = imageUrl(entry.id) + "&download=1";
+    link.setAttribute("aria-label", `Download ${entry.name}`);
+    if (mediaTarget) {
+      const select = make(actions, "button", "Use image", "primary");
+      select.type = "button";
+      select.setAttribute("aria-label", `Use image ${entry.name}`);
+      select.addEventListener("click", () => {
+        mediaTarget(entry.id);
+        library.close();
+      });
+    }
+  }
+}
+
+async function loadLibrary(upload = false) {
+  if (mediaBusy) return;
+  mediaBusy = true;
+  uploadButton.disabled = true;
+  libraryMessage(upload ? "Uploading image…" : "Loading image library…");
+  try {
+    const options = upload
+      ? {method: "POST", headers: {"X-CSRF-Token": csrf}, body: new FormData(uploadForm)}
+      : {cache: "no-store"};
+    const response = await fetch("?action=image-library", options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    listImages(data);
+    if (upload) uploadForm.reset();
+  } catch (error) {
+    libraryMessage(error.message || "The image library is temporarily unavailable.", true);
+  } finally {
+    mediaBusy = false;
+    uploadButton.disabled = false;
+  }
+}
+
+function openLibrary(target = null) {
+  mediaTarget = target;
+  libraryGrid.replaceChildren();
+  library.showModal();
+  loadLibrary();
+}
+
+function imageFields(parent, {id = null, width = null, alt = "", hero = false} = {}) {
+  const container = make(parent, "div", "", "cms-image-controls");
+  const preview = make(container, "img", "", "cms-image-thumbnail");
+  preview.alt = "";
+  const details = make(container, "div", "", "cms-image-details");
+  const idField = make(details, "input", "", "image-id");
+  idField.type = "hidden";
+  idField.value = id || "";
+  const choose = make(details, "button", hero || id ? "Choose image" : "Insert image", "secondary");
+  choose.type = "button";
+  choose.setAttribute("aria-label", hero ? "Choose homepage artwork" : "Insert section image");
+  const properties = make(details, "div", "", "cms-image-properties");
+  const altField = hero ? form.elements.imageAlt : make(make(properties, "label", "Image description"), "input", "", "image-alt");
+  if (!hero) {
+    altField.value = alt;
+    altField.maxLength = 400;
+  }
+  const size = make(make(properties, "label", "Image width (px)"), "input", "", "image-width");
+  size.type = "number";
+  size.min = "60";
+  size.max = "1600";
+  size.step = "1";
+  size.placeholder = "Auto";
+  size.value = width ?? "";
+  let remove;
+  if (!hero) {
+    remove = make(details, "button", "Remove image", "secondary");
+    remove.type = "button";
+  }
+  function refresh() {
+    const selected = idField.value;
+    preview.hidden = !selected && !hero;
+    if (!preview.hidden) preview.src = selected ? imageUrl(selected) : "film-artwork.webp";
+    properties.hidden = !selected && !hero;
+    size.disabled = properties.hidden;
+    altField.disabled = properties.hidden;
+    if (remove) remove.hidden = !selected;
+  }
+  choose.addEventListener("click", () => openLibrary(selected => {
+    if (idField.value !== selected) altField.value = "";
+    idField.value = selected;
+    refresh();
+    updateStatus();
+  }));
+  if (remove) remove.addEventListener("click", () => {
+    idField.value = "";
+    altField.value = "";
+    size.value = "";
+    refresh();
+    updateStatus();
+    choose.focus();
+  });
+  refresh();
+}
+
+function imageValues(container) {
+  const size = container.querySelector(".image-width").value;
+  return [container.querySelector(".image-id").value || null, size === "" ? null : Number(size)];
+}
+
 function sectionCount() {
   const cards = Array.from(sections.children);
   cards.forEach((card, index) => {
     card.querySelector("legend").textContent = `Section ${index + 1}`;
-    card.querySelector("button").setAttribute("aria-label", `Remove section ${index + 1}`);
+    card.querySelector(".remove-section").setAttribute("aria-label", `Remove section ${index + 1}`);
   });
   add.disabled = busy || cards.length >= 24;
 }
@@ -42,6 +180,7 @@ function addSection(value, focus = false) {
   body.rows = 4;
   body.maxLength = 8000;
   body.value = value.body;
+  imageFields(card, {id: value.image, width: value.imageWidth, alt: value.imageAlt});
   const remove = make(card, "button", "Remove section", "secondary remove-section");
   remove.type = "button";
   remove.addEventListener("click", () => {
@@ -56,10 +195,17 @@ function addSection(value, focus = false) {
 
 function current() {
   const page = Object.fromEntries(fields.map(name => [name, form.elements[name].value.trim()]));
-  page.sections = Array.from(sections.children, card => ({
-    heading: card.querySelector(".section-heading").value.trim(),
-    body: card.querySelector(".section-body").value.trim(),
-  }));
+  [page.heroImage, page.heroWidth] = imageValues(heroFields);
+  page.sections = Array.from(sections.children, card => {
+    const [image, imageWidth] = imageValues(card);
+    return {
+      heading: card.querySelector(".section-heading").value.trim(),
+      body: card.querySelector(".section-body").value.trim(),
+      image,
+      imageAlt: card.querySelector(".image-alt").value.trim(),
+      imageWidth,
+    };
+  });
   return page;
 }
 
@@ -87,6 +233,8 @@ function updateStatus(message) {
 function render(data, message) {
   saved = data;
   for (const name of fields) form.elements[name].value = data.page[name];
+  heroFields.replaceChildren();
+  imageFields(heroFields, {id: data.page.heroImage, width: data.page.heroWidth, hero: true});
   sections.replaceChildren();
   for (const section of data.page.sections) addSection(section);
   sectionCount();
@@ -124,6 +272,10 @@ async function submit(mode) {
   }
 }
 
+document.querySelector("#open-image-library").addEventListener("click", () => openLibrary());
+document.querySelector("#close-image-library").addEventListener("click", () => { if (!mediaBusy) library.close(); });
+uploadForm.addEventListener("submit", event => { event.preventDefault(); loadLibrary(true); });
+library.addEventListener("cancel", event => { if (mediaBusy) event.preventDefault(); });
 form.addEventListener("input", () => updateStatus());
 form.addEventListener("submit", event => { event.preventDefault(); submit("draft"); });
 publish.addEventListener("click", () => submit("publish"));

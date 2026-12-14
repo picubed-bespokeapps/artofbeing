@@ -14,12 +14,13 @@ const WORKSPACE = '/production/';
 require_once __DIR__ . '/chapter-order.php';
 require_once __DIR__ . '/schedule-store.php';
 require_once __DIR__ . '/website.php';
+require_once __DIR__ . '/media.php';
 
 function escape(string $value): string {
     return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-function stylesheet(string $name): string {
+function versionedAsset(string $name): string {
     return $name . '?v=' . substr(hash_file('sha256', __DIR__ . '/' . $name), 0, 12);
 }
 
@@ -91,6 +92,15 @@ function publicDocument(array $document): array {
     return ['revision' => $document['revision'], 'rows' => $document['rows']];
 }
 
+if (($_GET['action'] ?? '') === 'published-image') {
+    if ($_SERVER['REQUEST_METHOD'] !== 'GET') jsonResponse(['error' => 'Method unavailable.'], 405);
+    try {
+        serveMedia($_GET['id'] ?? null, true, false);
+    } catch (Throwable $error) {
+        jsonResponse(['error' => 'Image unavailable.'], 503);
+    }
+}
+
 ini_set('session.use_strict_mode', '1');
 ini_set('session.use_only_cookies', '1');
 session_name('aob_production');
@@ -120,11 +130,15 @@ $destination = WORKSPACE . ($dashboard ? '' : '?view=' . $view);
 $error = '';
 
 try {
-    if (in_array($action, ['schedule', 'website', 'website-preview'], true)) {
+    if (in_array($action, ['schedule', 'website', 'website-preview', 'image-library', 'library-image'], true)) {
         if (!$authorized) {
             jsonResponse(['error' => 'Enter the PIN again to access the workspace.'], 401);
         }
         if ($method === 'GET') {
+            if ($action === 'library-image') serveMedia($_GET['id'] ?? null, false, ($_GET['download'] ?? '') === '1');
+            if ($action === 'image-library') jsonResponse(withLock('media.lock', function () {
+                return mediaResponse(originalArtwork(mediaCatalog()));
+            }));
             if ($action === 'schedule') {
                 $document = withLock('schedule.lock', 'getDocument');
                 header('X-Schedule-Storage: ' . (scheduleDatabase() === null ? 'file' : 'sqlite'));
@@ -134,13 +148,17 @@ try {
             [$draft, $published, $hash] = websiteState($source);
             if ($action === 'website') jsonResponse(publicWebsiteState($draft, $published, $hash));
             header('Content-Type: text/html; charset=UTF-8');
-            header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; sandbox");
-            echo renderHomepage($source, $draft['page']);
+            header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; sandbox allow-same-origin");
+            echo renderHomepage($source, $draft['page'], true);
             exit;
         }
-        if ($method !== 'POST' || $action === 'website-preview') jsonResponse(['error' => 'Method unavailable.'], 405);
+        if ($method !== 'POST' || in_array($action, ['website-preview', 'library-image'], true)) jsonResponse(['error' => 'Method unavailable.'], 405);
         if (!hash_equals($_SESSION['csrf'], $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '')) {
             jsonResponse(['error' => 'Reload the page before saving.'], 403);
+        }
+        if ($action === 'image-library') {
+            [$code, $body] = saveMediaUpload();
+            jsonResponse($body, $code);
         }
         $raw = file_get_contents('php://input', false, null, 0, 262145);
         if ($raw === false || strlen($raw) > 262144) jsonResponse(['error' => 'The submission is too large.'], 413);
@@ -225,12 +243,12 @@ try {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="<?= escape($_SESSION['csrf']) ?>">
 <title><?= escape($authorized && !$dashboard ? $tools[$view][0] : 'Production team dashboard') ?> · The Art of Being</title>
-<link rel="stylesheet" href="<?= escape(stylesheet('styles.css')) ?>">
+<link rel="stylesheet" href="<?= escape(versionedAsset('styles.css')) ?>">
 <?php if ($authorized && $dashboard): ?>
-<link rel="stylesheet" href="<?= escape(stylesheet('team-dashboard.css')) ?>">
+<link rel="stylesheet" href="<?= escape(versionedAsset('team-dashboard.css')) ?>">
 <?php endif; ?>
 <?php if ($authorized && $website): ?>
-<script src="website.js" defer></script>
+<script src="<?= escape(versionedAsset('website.js')) ?>" defer></script>
 <?php elseif ($authorized && $timeline): ?>
 <script src="timeline.js" defer></script>
 <?php elseif ($authorized && $schedule): ?>
@@ -301,6 +319,18 @@ try {
   <?php if ($website): ?>
   <article class="document" id="website">
     <div class="toolbar"><h1>Edit homepage</h1><p id="website-status" role="status">Loading homepage…</p></div>
+    <button id="open-image-library" type="button" class="secondary media-open">Image library</button>
+    <dialog id="image-library" aria-labelledby="image-library-title">
+      <header class="media-header"><h2 id="image-library-title">Image library</h2>
+        <button id="close-image-library" type="button" class="secondary">Close</button>
+      </header>
+      <form id="image-upload" class="media-upload">
+        <label>Upload an image <input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif" required></label>
+        <button type="submit" class="primary">Upload image</button>
+      </form>
+      <p id="image-library-status" role="status"></p>
+      <div id="media-grid" class="media-grid"></div>
+    </dialog>
     <form id="website-form" hidden>
       <fieldset class="website-fields">
         <legend>Homepage</legend>
@@ -308,6 +338,7 @@ try {
         <label>Headline<textarea name="headline" rows="2" required maxlength="700"></textarea></label>
         <label>Film credit<textarea name="credit" rows="2" maxlength="700"></textarea></label>
         <label>Artwork description<input name="imageAlt" maxlength="400"></label>
+        <div id="hero-image-fields"></div>
       </fieldset>
       <div id="website-sections"></div>
       <button id="add-section" type="button" class="secondary">Add section</button>

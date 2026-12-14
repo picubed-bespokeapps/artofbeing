@@ -119,3 +119,38 @@ h1 { font: clamp(1.8rem, 4vw, 2.7rem)/1.1 Georgia, serif; margin: 0; }
 .website-fields textarea { resize: vertical; }
 .website-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 1rem 0; }
 .button-link { border: 1px solid var(--border); background: #fff; border-radius: .5rem; text-decoration: none; padding: .58rem .8rem; }
+
+.media-open { margin-bottom: 1rem; }
+#image-library {
+  width: min(880px, calc(100% - 1.5rem));
+  max-height: 88dvh;
+  padding: clamp(.85rem, 3vw, 1.6rem);
+  border: 1px solid var(--border);
+  border-radius: .85rem;
+  color: var(--plum);
+  background: var(--card);
+}
+#image-library::backdrop { background: #31223d91; }
+.media-header, .media-upload, .media-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.media-header { justify-content: space-between; }
+.media-header h2 { margin: 0; font: 1.65rem Georgia, serif; }
+.media-upload { margin-top: 1rem; align-items: end; }
+.media-upload label { display: grid; gap: .3rem; min-width: 0; font-weight: 600; }
+.media-upload input { max-width: 100%; }
+#image-library-status { font-size: .88rem; }
+.media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 165px), 1fr)); gap: .7rem; }
+.media-card { display: grid; align-content: start; gap: .4rem; border: 1px solid var(--border); border-radius: .55rem; padding: .55rem; }
+.media-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: var(--paper); border-radius: .3rem; }
+.media-card h3, .media-card p { margin: 0; overflow-wrap: anywhere; font-size: .88rem; }
+.media-card p { color: var(--muted); }
+.media-card-actions { margin-top: .15rem; align-items: stretch; }
+.media-card-actions > * { font-size: .84rem; padding: .45rem .55rem; }
+.cms-image-controls {
+  display: flex; flex-wrap: wrap; align-items: start; gap: .7rem;
+  margin: .2rem 0 .8rem; padding: .65rem;
+  background: var(--paper); border: 1px solid var(--border); border-radius: .5rem;
+}
+.cms-image-thumbnail { width: 90px; height: 80px; object-fit: contain; }
+.cms-image-details { flex: 1 1 13rem; min-width: 0; }
+.cms-image-properties { max-width: 25rem; padding-top: .55rem; }
+.cms-image-details .image-width { max-width: 10rem; }
