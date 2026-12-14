@@ -226,7 +226,7 @@ try {
 <meta name="csrf-token" content="<?= escape($_SESSION['csrf']) ?>">
 <title><?= escape($authorized && !$dashboard ? $tools[$view][0] : 'Production team dashboard') ?> · The Art of Being</title>
 <link rel="stylesheet" href="<?= escape(stylesheet('styles.css')) ?>">
-<?php if ($dashboard || !$authorized): ?>
+<?php if ($authorized && $dashboard): ?>
 <link rel="stylesheet" href="<?= escape(stylesheet('team-dashboard.css')) ?>">
 <?php endif; ?>
 <?php if ($authorized && $website): ?>
@@ -239,12 +239,10 @@ try {
 <script src="editor.js" defer></script>
 <?php endif; ?>
 </head>
-<body<?= $dashboard || !$authorized ? ' class="team-shell"' : '' ?>>
+<body>
 <header class="masthead">
   <a class="brand" href="/production/"<?= $authorized ? ' aria-label="The Art of Being production dashboard"' : '' ?>>
-    <?php if ($dashboard || !$authorized): ?>
     <img class="brand-mark" src="film-mark.webp" width="49" height="27" alt="">
-    <?php endif; ?>
     <span>The Art of Being</span>
   </a>
   <?php if ($authorized): ?>
