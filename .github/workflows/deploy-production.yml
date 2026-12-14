@@ -5,16 +5,18 @@ on:
     branches: [main]
     paths: ['.github/workflows/deploy-production.yml']
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: webcentral-production-workspace
   cancel-in-progress: false
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: Check PHP syntax
+        run: php -l production/index.php
       - name: Deploy to the dedicated production path
         env:
           CPANEL_TARGET: ${{ secrets.WEBCENTRAL_CPANEL_TARGET }}
