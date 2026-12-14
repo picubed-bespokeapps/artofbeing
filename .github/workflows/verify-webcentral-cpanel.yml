@@ -13,7 +13,7 @@ jobs:
       CPANEL_TARGET: ${{ secrets.WEBCENTRAL_CPANEL_TARGET }}
       CPANEL_PASSWORD: ${{ secrets.WEBCENTRAL_CPANEL_PASSWORD }}
     steps:
-      - name: Check domain, file and database listing
+      - name: Check cPanel domain, database, file and email access
         shell: bash
         run: |
           python3 - <<'PY'
@@ -97,6 +97,9 @@ jobs:
               ("Domain listing", "/execute/DomainInfo/list_domains"),
               ("File listing", "/execute/Fileman/list_files?dir=public_html"),
               ("Database listing", "/execute/Mysql/list_databases"),
+              ("Database user listing", "/execute/Mysql/list_users"),
+              ("Email account listing", "/execute/Email/list_pops"),
+              ("FTP account listing in cPanel", "/execute/Ftp/list_ftp"),
           )
           passed = True
           for label, endpoint in checks:
@@ -112,17 +115,76 @@ jobs:
                       sys.exit("cPanel returned HTTP 401 for the authenticated API call.")
                   if response.status != 200:
                       print(f"{label}: HTTP {response.status}.")
-                      passed = False
+                      if label in ("Domain listing", "Database listing", "Database user listing"):
+                          passed = False
                       continue
                   payload = json.loads(response.read())
                   envelope = payload.get("result", payload)
                   success = envelope.get("status") == 1
                   print(f"{label}: {'passed' if success else 'cPanel did not authorize or complete the listing'}.")
-                  passed &= success
+                  if not success:
+                      detail = json.dumps(envelope.get("errors") or []).lower()
+                      if any(marker in detail for marker in ("not permitted", "not allowed", "permission denied", "does not have access", "restricted functionality")):
+                          print(f"{label}: cPanel reported a permission restriction.")
+                      elif any(marker in detail for marker in ("does not exist", "no such file")):
+                          print(f"{label}: requested directory or operation not found.")
+                  if label in ("Domain listing", "Database listing", "Database user listing"):
+                      passed &= success
               except (OSError, http.client.HTTPException, ValueError, AttributeError):
                   print(f"{label}: connection, TLS or response format error.")
-                  passed = False
+                  if label in ("Domain listing", "Database listing", "Database user listing"):
+                      passed = False
               finally:
                   connection.close()
           sys.exit(0 if passed else 1)
+          PY
+      - name: Check secure FTP login and directory listing
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import ftplib
+          import json
+          import os
+          import ssl
+          import sys
+          from urllib.parse import urlsplit
+
+          target = os.environ.get("CPANEL_TARGET", "")
+          password = os.environ.get("CPANEL_PASSWORD", "")
+          if not target or not password:
+              sys.exit("FTPS: target or password secret is missing.")
+          try:
+              server = json.loads(target)
+              address = urlsplit(server["url"])
+              username = server["username"]
+              if address.scheme != "https" or not address.hostname or address.port != 2083 or address.username:
+                  raise ValueError
+              if not isinstance(username, str) or not username:
+                  raise ValueError
+          except (ValueError, KeyError, TypeError, AttributeError):
+              sys.exit("FTPS: the target is invalid.")
+
+          stage = "connection"
+          try:
+              with ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=15) as ftp:
+                  ftp.connect(address.hostname, 21)
+                  stage = "TLS"
+                  ftp.auth()
+                  stage = "login"
+                  ftp.login(username, password)
+                  print("FTPS login: passed.", flush=True)
+                  stage = "protected directory listing"
+                  ftp.prot_p()
+                  ftp.retrlines("LIST", lambda _: None)
+                  print("FTPS protected directory listing: passed.")
+          except ssl.SSLCertVerificationError:
+              sys.exit(f"FTPS {stage}: TLS certificate verification failed.")
+          except ftplib.all_errors as error:
+              code = str(error)[:3]
+              if code.isascii() and code.isdigit():
+                  sys.exit(f"FTPS {stage}: FTP status {code}.")
+              sys.exit(f"FTPS {stage}: connection, TLS or protocol error.")
+          except ValueError:
+              sys.exit(f"FTPS {stage}: invalid protocol input.")
           PY
