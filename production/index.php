@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+ini_set('display_errors', '0');
 header('Cache-Control: no-store, private');
 header('X-Robots-Tag: noindex, nofollow');
 header('X-Content-Type-Options: nosniff');
@@ -10,6 +11,8 @@ header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-sr
 const STORE = __DIR__ . '/.workspace-private/';
 const DOCUMENT = STORE . 'schedule.json';
 const WORKSPACE = '/production/';
+require_once __DIR__ . '/chapter-order.php';
+require_once __DIR__ . '/website.php';
 
 function escape(string $value): string {
     return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -98,7 +101,7 @@ session_set_cookie_params([
     'lifetime' => 0, 'path' => WORKSPACE, 'secure' => true,
     'httponly' => true, 'samesite' => 'Strict',
 ]);
-session_start();
+if (!session_start()) jsonResponse(['error' => 'The workspace session is temporarily unavailable.'], 503);
 if (isset($_SESSION['access_time']) && $_SESSION['access_time'] < time() - 43200) {
     unset($_SESSION['access_time']);
 }
@@ -106,36 +109,55 @@ $authorized = isset($_SESSION['access_time']);
 $_SESSION['csrf'] = $_SESSION['csrf'] ?? bin2hex(random_bytes(32));
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
-$timeline = ($_GET['view'] ?? '') === 'timeline';
+$view = $_GET['view'] ?? '';
+$timeline = $view === 'timeline';
+$website = $view === 'website';
+$destination = WORKSPACE . ($timeline ? '?view=timeline' : ($website ? '?view=website' : ''));
 $error = '';
 
 try {
-    if ($action === 'schedule') {
+    if (in_array($action, ['schedule', 'website', 'website-preview'], true)) {
         if (!$authorized) {
-            jsonResponse(['error' => 'Enter the PIN again to access the schedule.'], 401);
+            jsonResponse(['error' => 'Enter the PIN again to access the workspace.'], 401);
         }
         if ($method === 'GET') {
-            jsonResponse(publicDocument(getDocument()));
+            if ($action === 'schedule') jsonResponse(publicDocument(getDocument()));
+            $source = readHomepage();
+            [$draft, $published, $hash] = websiteState($source);
+            if ($action === 'website') jsonResponse(publicWebsiteState($draft, $published, $hash));
+            header('Content-Type: text/html; charset=UTF-8');
+            header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; sandbox");
+            echo renderHomepage($source, $draft['page']);
+            exit;
         }
-        if ($method !== 'POST') {
-            jsonResponse(['error' => 'Method unavailable.'], 405);
-        }
+        if ($method !== 'POST' || $action === 'website-preview') jsonResponse(['error' => 'Method unavailable.'], 405);
         if (!hash_equals($_SESSION['csrf'], $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '')) {
             jsonResponse(['error' => 'Reload the page before saving.'], 403);
         }
         $raw = file_get_contents('php://input', false, null, 0, 262145);
-        if ($raw === false || strlen($raw) > 262144) {
-            jsonResponse(['error' => 'The submitted schedule is too large.'], 413);
-        }
+        if ($raw === false || strlen($raw) > 262144) jsonResponse(['error' => 'The submission is too large.'], 413);
         try {
-            $request = json_decode($raw, true, 12, JSON_THROW_ON_ERROR);
+            $request = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
         } catch (JsonException $exception) {
-            jsonResponse(['error' => 'The schedule data could not be read.'], 400);
+            jsonResponse(['error' => 'The submitted data could not be read.'], 400);
+        }
+        if (!is_array($request)) jsonResponse(['error' => 'The submitted data is invalid.'], 400);
+        if ($action === 'website') {
+            [$code, $body] = saveWebsite($request);
+            jsonResponse($body, $code);
         }
         $reply = withLock('schedule.lock', function () use ($request) {
             $doc = getDocument();
             if (($request['revision'] ?? null) !== $doc['revision']) {
                 return [409, ['error' => 'Someone else saved changes first. Download a copy of your draft before reloading.']];
+            }
+            if (array_key_exists('chapterOrder', $request)) {
+                $reordered = reorderChapters($doc['rows'], $request['chapterOrder']);
+                if ($reordered === null) return [400, ['error' => 'The chapter order did not match the saved schedule.']];
+                $doc['rows'] = $reordered;
+                $doc['revision'] += 1;
+                writeJson(DOCUMENT, $doc);
+                return [200, publicDocument($doc)];
             }
             $values = $request['values'] ?? null;
             if (!is_array($values) || array_keys($values) !== array_column($doc['rows'], 'id')) {
@@ -174,15 +196,15 @@ try {
                 session_regenerate_id(true);
                 $_SESSION['access_time'] = time();
                 $_SESSION['csrf'] = bin2hex(random_bytes(32));
-                header('Location: ' . WORKSPACE . ($timeline ? '?view=timeline' : ''), true, 303);
+                header('Location: ' . $destination, true, 303);
                 exit;
             }
             http_response_code(401);
         }
     }
 } catch (Throwable $e) {
-    if ($action === 'schedule') {
-        jsonResponse(['error' => 'The schedule is temporarily unavailable.'], 503);
+    if ($action !== '') {
+        jsonResponse(['error' => 'The requested workspace data is temporarily unavailable.'], 503);
     }
     http_response_code(503);
     $error = 'The workspace is temporarily unavailable.';
@@ -196,7 +218,9 @@ try {
 <meta name="csrf-token" content="<?= escape($_SESSION['csrf']) ?>">
 <title>Production workspace · The Art of Being</title>
 <link rel="stylesheet" href="styles.css">
-<?php if ($authorized && $timeline): ?>
+<?php if ($authorized && $website): ?>
+<script src="website.js" defer></script>
+<?php elseif ($authorized && $timeline): ?>
 <script src="timeline.js" defer></script>
 <?php elseif ($authorized): ?>
 <script src="pdf-lib.min.js" defer></script>
@@ -218,7 +242,7 @@ try {
 <?php if (!$authorized): ?>
 <main class="gate">
   <h1>Production workspace</h1>
-  <form method="post" action="<?= $timeline ? '/production/?view=timeline' : '/production/' ?>">
+  <form method="post" action="<?= escape($destination) ?>">
     <input type="hidden" name="csrf" value="<?= escape($_SESSION['csrf']) ?>">
     <label for="pin">Enter your PIN</label>
     <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" required maxlength="3" pattern="[0-9]{3}">
@@ -231,15 +255,45 @@ try {
   <aside class="sidebar">
     <nav aria-label="Production navigation">
       <h2>Docs</h2>
-      <a href="/production/#schedule"<?= $timeline ? '' : ' aria-current="page"' ?>>Production schedule</a>
+      <a href="/production/#schedule"<?= ($timeline || $website) ? '' : ' aria-current="page"' ?>>Production schedule</a>
       <a href="/production/?view=timeline"<?= $timeline ? ' aria-current="page"' : '' ?>>Timeline</a>
+    </nav>
+    <nav aria-label="Website navigation">
+      <h2>Website</h2>
+      <a href="/production/?view=website"<?= $website ? ' aria-current="page"' : '' ?>>Edit homepage</a>
     </nav>
     <nav id="sections" aria-label="Schedule sections"></nav>
   </aside>
-  <?php if ($timeline): ?>
+  <?php if ($website): ?>
+  <article class="document" id="website">
+    <div class="toolbar"><h1>Edit homepage</h1><p id="website-status" role="status">Loading homepage…</p></div>
+    <form id="website-form" hidden>
+      <fieldset class="website-fields">
+        <legend>Homepage</legend>
+        <label>Page title<input name="title" required maxlength="240"></label>
+        <label>Headline<textarea name="headline" rows="2" required maxlength="700"></textarea></label>
+        <label>Film credit<textarea name="credit" rows="2" maxlength="700"></textarea></label>
+        <label>Artwork description<input name="imageAlt" maxlength="400"></label>
+      </fieldset>
+      <div id="website-sections"></div>
+      <button id="add-section" type="button" class="secondary">Add section</button>
+      <div class="website-actions">
+        <button id="save-website" type="submit" class="secondary">Save draft</button>
+        <a class="button-link" href="?action=website-preview" target="_blank" rel="noopener">Preview saved draft</a>
+        <button id="publish-website" type="button" class="primary">Publish homepage</button>
+        <a class="button-link" href="/" target="_blank" rel="noopener">View live homepage</a>
+      </div>
+      <button id="reset-website" type="button" class="secondary" hidden>Start again from live homepage</button>
+    </form>
+  </article>
+  <?php elseif ($timeline): ?>
   <article class="document" id="timeline">
     <div class="toolbar">
       <h1>Production timeline</h1>
+      <div class="actions">
+        <button id="save-order" class="primary" disabled>Save changes</button>
+        <button id="discard-order" class="secondary" disabled>Discard moves</button>
+      </div>
       <p id="timeline-status" role="status" aria-live="polite">Loading timeline…</p>
     </div>
     <div id="timeline-content"></div>

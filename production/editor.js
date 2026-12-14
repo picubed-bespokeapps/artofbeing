@@ -15,6 +15,7 @@ const labels = {
 };
 let documentState;
 let saving = false;
+let refreshing;
 
 function status(message, error = false) {
   statusText.textContent = message;
@@ -31,6 +32,9 @@ function resize(field) {
 }
 
 function showSchedule(data) {
+  fields.clear();
+  content.replaceChildren();
+  navigation.replaceChildren();
   const navHeading = document.createElement("h2");
   navHeading.textContent = "Sections";
   navigation.append(navHeading);
@@ -73,9 +77,7 @@ function showSchedule(data) {
     content.append(section);
   }
   for (const field of fields.values()) resize(field);
-  window.addEventListener("resize", () => {
-    for (const field of fields.values()) resize(field);
-  });
+  save.disabled = true;
   download.disabled = false;
   status("All changes saved");
 }
@@ -93,17 +95,34 @@ function currentValues() {
   return Object.fromEntries(Array.from(fields, ([id, field]) => [id, field.value]));
 }
 
-async function loadSchedule() {
-  try {
-    const response = await fetch(endpoint);
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error);
-    documentState = data;
-    showSchedule(data);
-  } catch (error) {
-    status(error.message || "The schedule could not be loaded.", true);
-  }
+function loadSchedule() {
+  if (saving || dirty()) return;
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    try {
+      const response = await fetch(endpoint, { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      if (documentState?.revision !== data.revision && !saving && !dirty()) {
+        documentState = data;
+        showSchedule(data);
+      }
+    } catch (error) {
+      if (!dirty()) status(error.message || "The schedule could not be loaded.", true);
+    } finally {
+      refreshing = null;
+    }
+  })();
+  return refreshing;
 }
+
+window.addEventListener("resize", () => {
+  for (const field of fields.values()) resize(field);
+});
+window.addEventListener("focus", loadSchedule);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) loadSchedule();
+});
 
 save.addEventListener("click", async () => {
   if (saving || !dirty()) return;
@@ -230,6 +249,7 @@ async function downloadPdf() {
 download.addEventListener("click", async () => {
   download.disabled = true;
   try {
+    await loadSchedule();
     await downloadPdf();
   } catch (error) {
     status("The PDF could not be generated. Your schedule is still available here.", true);

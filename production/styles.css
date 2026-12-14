@@ -80,3 +80,15 @@ h1 { font: clamp(1.8rem, 4vw, 2.7rem)/1.1 Georgia, serif; margin: 0; }
 .timeline-segue, .timeline-bookend { padding: .65rem .75rem; border-radius: .4rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .timeline-segue { background: #f0eafa; margin: 0 0 .8rem; }
 .timeline-bookend { background: #e9f5ee; }
+
+.chapter-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; }
+.move-chapter { min-width: 2.6rem; min-height: 2.6rem; padding: .2rem .55rem; line-height: 1; }
+#website-status { flex-basis: 100%; color: var(--muted); margin: 0; }
+#website-status.error { color: #893e37; }
+.website-fields { margin: 0 0 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: .55rem; background: #fff; min-width: 0; }
+.website-fields legend { color: var(--forest); font-weight: 650; padding: 0 .25rem; }
+.website-fields label { display: grid; gap: .3rem; padding-bottom: .65rem; font-weight: 650; }
+.website-fields input, .website-fields textarea { width: 100%; border: 1px solid var(--border); border-radius: .35rem; padding: .5rem; font-weight: normal; }
+.website-fields textarea { resize: vertical; }
+.website-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 1rem 0; }
+.button-link { border: 1px solid var(--border); background: #fff; border-radius: .5rem; text-decoration: none; padding: .58rem .8rem; }

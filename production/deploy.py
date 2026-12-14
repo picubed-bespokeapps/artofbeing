@@ -104,7 +104,7 @@ def deploy():
             font_license = Path("/usr/share/doc/fonts-dejavu-core/copyright")
             if font_license.is_file():
                 upload(ftp, "DejaVu.LICENSE.txt", font_license.read_bytes())
-            for name in ("styles.css", "editor.js", "timeline.js", "index.php"):
+            for name in ("styles.css", "editor.js", "timeline.js", "website.js", "chapter-order.php", "website.php", "index.php"):
                 upload(ftp, name, (ROOT / name).read_bytes())
             status, page = read_web("?verify=" + uuid.uuid4().hex)
             if status != 200 or b'Production workspace' not in page or b'Enter your PIN' not in page or b'<?php' in page:

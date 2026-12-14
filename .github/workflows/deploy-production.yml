@@ -15,8 +15,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Check PHP syntax
-        run: php -l production/index.php
+      - name: Check production editor syntax
+        run: |
+          php -l production/index.php
+          php -l production/chapter-order.php
+          php -l production/website.php
+          node --check production/editor.js
+          node --check production/timeline.js
+          node --check production/website.js
       - name: Update the verified production workspace
         env:
           CPANEL_TARGET: ${{ secrets.WEBCENTRAL_CPANEL_TARGET }}
