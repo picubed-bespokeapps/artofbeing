@@ -1,0 +1,23 @@
+name: Deploy production workspace
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/deploy-production.yml', 'production/bootstrap.cms.b64']
+permissions:
+  contents: read
+concurrency:
+  group: webcentral-production-workspace
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to the dedicated production path
+        env:
+          CPANEL_TARGET: ${{ secrets.WEBCENTRAL_CPANEL_TARGET }}
+          CPANEL_PASSWORD: ${{ secrets.WEBCENTRAL_CPANEL_PASSWORD }}
+        shell: bash
+        run: python3 production/deploy.py
