@@ -1,4 +1,3 @@
-import base64
 import ftplib
 import io
 import json
@@ -8,7 +7,6 @@ import ssl
 import subprocess
 import sys
 import tempfile
-import time
 import urllib.error
 import urllib.request
 import uuid
@@ -93,76 +91,6 @@ def prepare_private(ftp):
         ftp.delete(probe)
 
 
-def initialize(ftp, temp, target, hostname):
-    # The previous provisioning files belong to this deployment and are no longer used.
-    for name in ("bootstrap-key.pem", "bootstrap-cert.pem"):
-        if exists(ftp, name):
-            ftp.delete(name)
-    if exists(ftp, "schedule.json"):
-        return
-
-    key = temp / "key.pem"
-    cert = temp / "cert.pem"
-    ciphertext = temp / "schedule.cms"
-    subprocess.run(
-        ["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes",
-         "-days", "1", "-subj", "/CN=Production workspace import",
-         "-keyout", str(key), "-out", str(cert)],
-        check=True, capture_output=True,
-    )
-    # Publish only the public certificate. The key remains in the runner's private temp directory.
-    branch = "production-import-" + os.environ["GITHUB_RUN_ID"]
-    original = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    cert_file = ROOT / "import-certificate.pem"
-    subprocess.run(["git", "switch", "-c", branch], check=True, capture_output=True)
-    try:
-        cert_file.write_bytes(cert.read_bytes())
-        subprocess.run(["git", "add", str(cert_file)], check=True, capture_output=True)
-        subprocess.run(
-            ["git", "-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-             "commit", "-m", "Publish the one-time production import public certificate"],
-            check=True, capture_output=True,
-        )
-        subprocess.run(["git", "push", "origin", f"HEAD:refs/heads/{branch}"], check=True, capture_output=True)
-    finally:
-        subprocess.run(["git", "switch", "--detach", original], check=True, capture_output=True)
-    print("Public import certificate published. Awaiting encrypted schedule.", flush=True)
-
-    repo = os.environ["GITHUB_REPOSITORY"]
-    encrypted_url = f"https://raw.githubusercontent.com/{repo}/main/production/imports/{branch}.b64"
-    for _ in range(64):
-        try:
-            request = urllib.request.Request(encrypted_url + "?check=" + uuid.uuid4().hex)
-            with urllib.request.urlopen(request, timeout=8) as response:
-                ciphertext.write_bytes(base64.b64decode(response.read().strip(), validate=True))
-            break
-        except urllib.error.HTTPError as error:
-            if error.code != 404:
-                raise
-            time.sleep(7)
-    else:
-        raise RuntimeError("The encrypted schedule did not arrive before the import timed out.")
-
-    result = subprocess.run(
-        ["openssl", "cms", "-decrypt", "-binary", "-inform", "DER", "-in", str(ciphertext),
-         "-recip", str(cert), "-inkey", str(key)], check=True, capture_output=True,
-    )
-    key.unlink()
-    payload = json.loads(result.stdout)
-    if len(payload["rows"]) != 73 or payload["revision"] != 0 or not payload["pin_hash"].startswith("$2"):
-        raise RuntimeError("Invalid initial production document.")
-    # The first control connection may have idled while waiting for the encrypted file.
-    with ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=18) as transfer:
-        transfer.connect(hostname, 21)
-        transfer.auth()
-        transfer.login(target["username"], os.environ["CPANEL_PASSWORD"])
-        transfer.prot_p()
-        transfer.voidcmd("TYPE I")
-        transfer.cwd("production/" + PRIVATE)
-        if not exists(transfer, "schedule.json"):
-            upload(transfer, "schedule.json", result.stdout)
-
-
 def deploy():
     target = json.loads(os.environ["CPANEL_TARGET"])
     url = urlsplit(target["url"])
@@ -180,7 +108,8 @@ def deploy():
             ftp.voidcmd("TYPE I")
             prepare_private(ftp)
             print("Production URL mapped and private storage access denied as expected.", flush=True)
-            initialize(ftp, temp, target, url.hostname)
+            if not exists(ftp, "schedule.json"):
+                raise RuntimeError("The existing private schedule is required for this deployment.")
         finally:
             ftp.close()
 
@@ -206,7 +135,7 @@ def deploy():
             font_license = Path("/usr/share/doc/fonts-dejavu-core/copyright")
             if font_license.is_file():
                 upload(ftp, "DejaVu.LICENSE.txt", font_license.read_bytes())
-            for name in ("styles.css", "editor.js", "index.php"):
+            for name in ("styles.css", "editor.js", "timeline.js", "index.php"):
                 upload(ftp, name, (ROOT / name).read_bytes())
             status, page = read_web("?verify=" + uuid.uuid4().hex)
             if status != 200 or b'Production workspace' not in page or b'Enter your PIN' not in page or b'<?php' in page:
