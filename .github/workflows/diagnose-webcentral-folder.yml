@@ -102,12 +102,13 @@ jobs:
           print("cPanel team user sign-in: passed.")
           domain = username.split("@", 1)[1]
           docroot = None
+          from contextlib import closing
           import ftplib
           import posixpath
           import ssl
           import subprocess
           def get_data(path):
-              with http.client.HTTPSConnection(url.hostname, url.port, timeout=10) as conn:
+              with closing(http.client.HTTPSConnection(url.hostname, url.port, timeout=10)) as conn:
                   conn.request("GET", token + path, headers={"Cookie": cookie, "Referer": f"{origin}{token}/", "Accept": "application/json"})
                   resp = conn.getresponse()
                   raw = resp.read()
