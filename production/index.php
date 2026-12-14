@@ -106,6 +106,7 @@ $authorized = isset($_SESSION['access_time']);
 $_SESSION['csrf'] = $_SESSION['csrf'] ?? bin2hex(random_bytes(32));
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
+$timeline = ($_GET['view'] ?? '') === 'timeline';
 $error = '';
 
 try {
@@ -173,7 +174,7 @@ try {
                 session_regenerate_id(true);
                 $_SESSION['access_time'] = time();
                 $_SESSION['csrf'] = bin2hex(random_bytes(32));
-                header('Location: ' . WORKSPACE, true, 303);
+                header('Location: ' . WORKSPACE . ($timeline ? '?view=timeline' : ''), true, 303);
                 exit;
             }
             http_response_code(401);
@@ -195,7 +196,9 @@ try {
 <meta name="csrf-token" content="<?= escape($_SESSION['csrf']) ?>">
 <title>Production workspace · The Art of Being</title>
 <link rel="stylesheet" href="styles.css">
-<?php if ($authorized): ?>
+<?php if ($authorized && $timeline): ?>
+<script src="timeline.js" defer></script>
+<?php elseif ($authorized): ?>
 <script src="pdf-lib.min.js" defer></script>
 <script src="fontkit.umd.min.js" defer></script>
 <script src="editor.js" defer></script>
@@ -215,7 +218,7 @@ try {
 <?php if (!$authorized): ?>
 <main class="gate">
   <h1>Production workspace</h1>
-  <form method="post" action="/production/">
+  <form method="post" action="<?= $timeline ? '/production/?view=timeline' : '/production/' ?>">
     <input type="hidden" name="csrf" value="<?= escape($_SESSION['csrf']) ?>">
     <label for="pin">Enter your PIN</label>
     <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" required maxlength="3" pattern="[0-9]{3}">
@@ -228,10 +231,20 @@ try {
   <aside class="sidebar">
     <nav aria-label="Production navigation">
       <h2>Docs</h2>
-      <a href="#schedule" aria-current="page">Production schedule</a>
+      <a href="/production/#schedule"<?= $timeline ? '' : ' aria-current="page"' ?>>Production schedule</a>
+      <a href="/production/?view=timeline"<?= $timeline ? ' aria-current="page"' : '' ?>>Timeline</a>
     </nav>
     <nav id="sections" aria-label="Schedule sections"></nav>
   </aside>
+  <?php if ($timeline): ?>
+  <article class="document" id="timeline">
+    <div class="toolbar">
+      <h1>Production timeline</h1>
+      <p id="timeline-status" role="status" aria-live="polite">Loading timeline…</p>
+    </div>
+    <div id="timeline-content"></div>
+  </article>
+  <?php else: ?>
   <article class="document" id="schedule">
     <div class="toolbar">
       <h1>Production schedule</h1>
@@ -243,6 +256,7 @@ try {
     </div>
     <div id="schedule-content"></div>
   </article>
+  <?php endif; ?>
 </main>
 <?php endif; ?>
 </body>
