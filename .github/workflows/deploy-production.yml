@@ -3,16 +3,16 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/deploy-production.yml', 'production/bootstrap.cms.b64']
+    paths: ['.github/workflows/deploy-production.yml']
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: webcentral-production-workspace
   cancel-in-progress: false
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - name: Deploy to the dedicated production path
